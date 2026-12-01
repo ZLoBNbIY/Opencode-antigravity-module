@@ -3,10 +3,12 @@ Auto-Updater & GitHub Synchronizer for Antigravity Hub
 Checks upstream V2 and updates clean checkouts without running downloaded scripts.
 """
 
+import hashlib
 import os
 import json
 import re
 import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -14,9 +16,14 @@ REPO_OWNER = "ZLoBNbIY"
 REPO_NAME = "Opencode-antigravity-module"
 BRANCH = "V2"
 GITHUB_COMMITS_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/commits/{BRANCH}"
+GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
 UPSTREAM_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}.git"
 UPSTREAM_REF = f"refs/heads/{BRANCH}"
+ALLOWED_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/download/"
+INSTALLER_ASSET_NAME = "AntigravityHub-Setup-x64.exe"
+INSTALLER_SHA256_NAME = "AntigravityHub-Setup-x64.exe.sha256"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
+VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$")
 
 def get_local_commit_sha(repo_dir: Path) -> str:
     """Return the local checkout's HEAD, or the archive version if provided."""
@@ -299,3 +306,156 @@ def apply_update_git(repo_dir: Path, *, expected_commit: str | None = None) -> t
         if merge_started:
             return False, f"Не удалось подтвердить завершение обновления: {e}. Проверьте git status и HEAD; откат не выполнялся."
         return False, f"Обновление остановлено до изменения рабочей копии: {e}"
+
+
+def parse_version(version_str: str) -> tuple[int, int, int, int] | None:
+    """Parse version strings like 'v2.0.18' or '2.0.18.1' into a 4-tuple."""
+    if not isinstance(version_str, str):
+        return None
+    match = VERSION_RE.fullmatch(version_str.strip())
+    if not match:
+        return None
+    parts = [int(p) if p is not None else 0 for p in match.groups()]
+    return (parts[0], parts[1], parts[2], parts[3])
+
+
+def _direct_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def check_for_release_update(current_version: str, timeout: int = 12) -> dict:
+    """Check GitHub Releases API for a newer AntigravityHub-Setup-x64.exe release."""
+    local_ver = parse_version(current_version)
+    if local_ver is None:
+        return {
+            "has_update": False,
+            "local_version": current_version or "unknown",
+            "remote_version": "",
+            "release_tag": "",
+            "release_name": "",
+            "download_url": "",
+            "sha256_url": "",
+            "error": "Не удалось определить локальную версию.",
+        }
+
+    local_label = current_version if str(current_version).startswith("v") else f"v{current_version}"
+    headers = {
+        "User-Agent": "Antigravity-Hub-Updater/2.0",
+        "Accept": "application/vnd.github.v3+json",
+    }
+
+    try:
+        req = urllib.request.Request(GITHUB_LATEST_RELEASE_API, headers=headers)
+        with _direct_opener().open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read(1024 * 1024).decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Некорректный формат ответа GitHub Releases API")
+        if data.get("draft") or data.get("prerelease"):
+            return {
+                "has_update": False,
+                "local_version": local_label,
+                "remote_version": local_label,
+                "release_tag": "",
+                "release_name": "",
+                "download_url": "",
+                "sha256_url": "",
+                "error": None,
+            }
+
+        tag_name = str(data.get("tag_name") or "").strip()
+        remote_ver = parse_version(tag_name)
+        if remote_ver is None:
+            raise ValueError(f"Некорректный тег релиза: {tag_name!r}")
+
+        download_url = ""
+        sha256_url = ""
+        assets = data.get("assets")
+        if isinstance(assets, list):
+            for asset in assets:
+                if not isinstance(asset, dict):
+                    continue
+                name = asset.get("name")
+                url = asset.get("browser_download_url")
+                if not isinstance(url, str) or not url.startswith(ALLOWED_RELEASE_DOWNLOAD_PREFIX):
+                    continue
+                if name == INSTALLER_ASSET_NAME:
+                    download_url = url
+                elif name == INSTALLER_SHA256_NAME:
+                    sha256_url = url
+
+        remote_label = tag_name if tag_name.startswith("v") else f"v{tag_name}"
+        has_update = remote_ver > local_ver
+        return {
+            "has_update": has_update,
+            "local_version": local_label,
+            "remote_version": remote_label,
+            "release_tag": tag_name,
+            "release_name": str(data.get("name") or remote_label),
+            "download_url": download_url,
+            "sha256_url": sha256_url,
+            "error": None,
+        }
+    except Exception as exc:
+        return {
+            "has_update": False,
+            "local_version": local_label,
+            "remote_version": "",
+            "release_tag": "",
+            "release_name": "",
+            "download_url": "",
+            "sha256_url": "",
+            "error": str(exc),
+        }
+
+
+def download_and_verify_installer(
+    download_url: str,
+    sha256_url: str = "",
+    target_dir: Path | None = None,
+    timeout: int = 120,
+) -> Path:
+    """Download AntigravityHub-Setup-x64.exe directly and verify its SHA-256 checksum."""
+    if not isinstance(download_url, str) or not download_url.startswith(ALLOWED_RELEASE_DOWNLOAD_PREFIX):
+        raise ValueError("Недопустимый URL установщика.")
+    if sha256_url and (not isinstance(sha256_url, str) or not sha256_url.startswith(ALLOWED_RELEASE_DOWNLOAD_PREFIX)):
+        raise ValueError("Недопустимый URL контрольной суммы.")
+
+    dest_dir = Path(target_dir) if target_dir is not None else (Path(tempfile.gettempdir()) / "AntigravityHub-Update")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    part_path = dest_dir / f"{INSTALLER_ASSET_NAME}.part"
+    final_path = dest_dir / INSTALLER_ASSET_NAME
+
+    headers = {"User-Agent": "Antigravity-Hub-Updater/2.0"}
+    opener = _direct_opener()
+
+    expected_sha256 = ""
+    if sha256_url:
+        sha_req = urllib.request.Request(sha256_url, headers=headers)
+        with opener.open(sha_req, timeout=min(timeout, 30)) as resp:
+            sha_text = resp.read(4096).decode("utf-8", errors="replace").strip()
+        match = re.match(r"([0-9a-fA-F]{64})\b", sha_text)
+        if not match:
+            raise RuntimeError("Не удалось прочитать SHA-256 контрольную сумму релиза.")
+        expected_sha256 = match.group(1).lower()
+
+    hasher = hashlib.sha256()
+    try:
+        exe_req = urllib.request.Request(download_url, headers=headers)
+        with opener.open(exe_req, timeout=timeout) as resp, open(part_path, "wb") as out:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+                out.write(chunk)
+        if expected_sha256 and hasher.hexdigest().lower() != expected_sha256:
+            raise RuntimeError("Контрольная сумма SHA-256 установщика не совпадает.")
+        os.replace(part_path, final_path)
+        return final_path
+    except Exception:
+        try:
+            if part_path.exists():
+                part_path.unlink()
+        except OSError:
+            pass
+        raise

@@ -3486,10 +3486,41 @@ class HubApi:
 
     def check_updates(self) -> dict:
         if getattr(sys, "frozen", False):
-            import webbrowser
-            webbrowser.open("https://github.com/ZLoBNbIY/Opencode-antigravity-module/releases")
-            return {"status": "manual", "has_update": False,
-                    "message": "Для обновления установленного Hub скачайте новый Setup.exe со страницы GitHub Releases."}
+            try:
+                current_ver = _app_version()
+                with self._update_lock:
+                    self._update_offer = None
+                    info = auto_updater.check_for_release_update(current_ver)
+                    if info.get("has_update"):
+                        tag = info.get("release_tag", "")
+                        download_url = info.get("download_url", "")
+                        sha256_url = info.get("sha256_url", "")
+                        if not tag or not download_url:
+                            return {"status": "error", "message": "В релизе на GitHub не найден установщик AntigravityHub-Setup-x64.exe."}
+                        self._update_offer = (
+                            tag,
+                            time.monotonic() + 300,
+                            {"kind": "release", "download_url": download_url, "sha256_url": sha256_url},
+                        )
+                if info.get("error"):
+                    return {"status": "error", "message": f"Ошибка проверки: {info['error']}"}
+                if info.get("has_update"):
+                    return {
+                        "status": "update_available",
+                        "has_update": True,
+                        "remote_sha": info.get("remote_version", ""),
+                        "remote_commit": info.get("release_tag", ""),
+                        "message": f"Доступно обновление {info.get('remote_version', '')} (текущая версия: {info.get('local_version', current_ver)})",
+                    }
+                return {
+                    "status": "up_to_date",
+                    "has_update": False,
+                    "remote_sha": info.get("remote_version", "") or current_ver,
+                    "message": f"Установлена последняя версия ({info.get('local_version', current_ver)})",
+                }
+            except Exception as exc:
+                hub_logging.failed("Check for release updates", exc)
+                return {"status": "error", "message": "Не удалось проверить обновления."}
         try:
             repo_dir = CURRENT_DIR.parent
             with self._update_lock:
@@ -3522,7 +3553,41 @@ class HubApi:
 
     def apply_update(self, expected_commit: str = "") -> dict:
         if getattr(sys, "frozen", False):
-            return {"ok": False, "message": "Для обновления установленного Hub используйте новый Setup.exe."}
+            try:
+                if not isinstance(expected_commit, str) or not expected_commit.strip():
+                    return {"ok": False, "message": "Сначала проверьте обновление."}
+                with self._update_lock:
+                    offer = self._update_offer
+                    if (
+                        offer is None
+                        or offer[0] != expected_commit
+                        or time.monotonic() >= offer[1]
+                        or len(offer) < 3
+                        or not isinstance(offer[2], dict)
+                        or offer[2].get("kind") != "release"
+                    ):
+                        return {"ok": False, "message": "Сначала снова проверьте обновление."}
+                    meta = offer[2]
+                    self._update_offer = None
+                installer_path = auto_updater.download_and_verify_installer(
+                    meta["download_url"],
+                    sha256_url=meta.get("sha256_url", ""),
+                )
+                subprocess.Popen([str(installer_path)], cwd=str(installer_path.parent))
+                if self._window_holder is not None:
+                    def _close_for_installer():
+                        time.sleep(0.4)
+                        self._closing.set()
+                        try:
+                            self._window_holder.destroy()
+                        except Exception as exc:
+                            hub_logging.failed("Close window for installer", exc)
+                    threading.Thread(target=_close_for_installer, daemon=True, name="hub-installer-exit").start()
+                    return {"ok": True, "closing": True, "message": "Установщик загружен и запущен. AI HUB закрывается для обновления..."}
+                return {"ok": True, "closing": False, "message": f"Установщик загружен и запущен: {installer_path}"}
+            except Exception as exc:
+                hub_logging.failed("Apply release update", exc)
+                return {"ok": False, "message": f"Не удалось загрузить или запустить обновление: {exc}"}
         try:
             if not isinstance(expected_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
                 return {"ok": False, "message": "Сначала проверьте обновление и подтвердите коммит."}

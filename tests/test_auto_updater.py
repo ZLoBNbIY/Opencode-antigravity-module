@@ -102,6 +102,115 @@ class AutoUpdaterTests(unittest.TestCase):
         for sample in ignored_samples:
             self.assertIn(sample, ignored)
 
+    def test_parse_version(self):
+        self.assertEqual(auto_updater.parse_version("v2.0.18"), (2, 0, 18, 0))
+        self.assertEqual(auto_updater.parse_version("2.0.19.1"), (2, 0, 19, 1))
+        self.assertIsNone(auto_updater.parse_version("unknown"))
+        self.assertTrue(auto_updater.parse_version("v2.0.19") > auto_updater.parse_version("v2.0.18"))
+
+    def test_check_for_release_update_detects_newer_release(self):
+        import io
+        import json
+
+        payload = {
+            "tag_name": "v2.0.19",
+            "name": "AI HUB v2.0.19",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {
+                    "name": "AntigravityHub-Setup-x64.exe",
+                    "browser_download_url": "https://github.com/ZLoBNbIY/Opencode-antigravity-module/releases/download/v2.0.19/AntigravityHub-Setup-x64.exe",
+                },
+                {
+                    "name": "AntigravityHub-Setup-x64.exe.sha256",
+                    "browser_download_url": "https://github.com/ZLoBNbIY/Opencode-antigravity-module/releases/download/v2.0.19/AntigravityHub-Setup-x64.exe.sha256",
+                },
+            ],
+        }
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _FakeOpener:
+            def open(self, req, timeout=12):
+                return _FakeResp(json.dumps(payload).encode("utf-8"))
+
+        with patch.object(auto_updater, "_direct_opener", return_value=_FakeOpener()):
+            info = auto_updater.check_for_release_update("v2.0.18")
+        self.assertIsNone(info["error"])
+        self.assertTrue(info["has_update"])
+        self.assertEqual(info["remote_version"], "v2.0.19")
+        self.assertTrue(info["download_url"].endswith("AntigravityHub-Setup-x64.exe"))
+        self.assertTrue(info["sha256_url"].endswith("AntigravityHub-Setup-x64.exe.sha256"))
+
+    def test_check_for_release_update_up_to_date(self):
+        import io
+        import json
+
+        payload = {
+            "tag_name": "v2.0.18",
+            "draft": False,
+            "prerelease": False,
+            "assets": [],
+        }
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _FakeOpener:
+            def open(self, req, timeout=12):
+                return _FakeResp(json.dumps(payload).encode("utf-8"))
+
+        with patch.object(auto_updater, "_direct_opener", return_value=_FakeOpener()):
+            info = auto_updater.check_for_release_update("v2.0.18")
+        self.assertIsNone(info["error"])
+        self.assertFalse(info["has_update"])
+
+    def test_download_and_verify_installer_checks_sha256(self):
+        import hashlib
+        import io
+
+        exe_bytes = b"MZ-fake-installer-binary"
+        good_sha = hashlib.sha256(exe_bytes).hexdigest()
+        bad_sha = "0" * 64
+        exe_url = "https://github.com/ZLoBNbIY/Opencode-antigravity-module/releases/download/v2.0.19/AntigravityHub-Setup-x64.exe"
+        sha_url = exe_url + ".sha256"
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def make_opener(sha_hex):
+            class _FakeOpener:
+                def open(self, req, timeout=120):
+                    if req.full_url.endswith(".sha256"):
+                        return _FakeResp(f"{sha_hex}  AntigravityHub-Setup-x64.exe\n".encode("utf-8"))
+                    return _FakeResp(exe_bytes)
+            return _FakeOpener()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch.object(auto_updater, "_direct_opener", return_value=make_opener(good_sha)):
+                out = auto_updater.download_and_verify_installer(exe_url, sha256_url=sha_url, target_dir=dest)
+            self.assertEqual(out.read_bytes(), exe_bytes)
+
+            with patch.object(auto_updater, "_direct_opener", return_value=make_opener(bad_sha)):
+                with self.assertRaises(RuntimeError):
+                    auto_updater.download_and_verify_installer(exe_url, sha256_url=sha_url, target_dir=dest)
+            self.assertFalse((dest / "AntigravityHub-Setup-x64.exe.part").exists())
+
+        with self.assertRaises(ValueError):
+            auto_updater.download_and_verify_installer("https://evil.example.com/Setup.exe")
+
 
 if __name__ == "__main__":
     unittest.main()

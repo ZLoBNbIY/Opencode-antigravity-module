@@ -3123,12 +3123,16 @@ async function checkUpdates() {
     const res = await window.pywebview.api.check_updates();
     if (res && res.has_update) {
       if (confirm(`${res.message}\n\nЗагрузить и применить обновление сейчас?`)) {
-        showToast("Установка обновления с GitHub...");
+        showToast("Загрузка и установка обновления с GitHub...");
         const updateRes = await window.pywebview.api.apply_update(res.remote_commit);
         if (updateRes && updateRes.ok) {
-          alert(updateRes.message || "Проверьте изменения перед перезапуском AI HUB.");
+          if (updateRes.closing) {
+            showToast(updateRes.message || "Установщик запущен, AI HUB закрывается...");
+          } else {
+            alert(updateRes.message || "Проверьте изменения перед перезапуском AI HUB.");
+          }
         } else {
-          alert(`Не удалось установить обновление:\n${updateRes?.message || 'Ошибка git'}`);
+          alert(`Не удалось установить обновление:\n${updateRes?.message || 'Ошибка обновления'}`);
         }
       }
     } else {
