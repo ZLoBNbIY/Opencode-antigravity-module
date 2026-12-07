@@ -39872,7 +39872,25 @@ var ANTIGRAVITY_BLOCKED_SYSTEM_INSTRUCTION_PATTERNS = [
   [/\bOpenCode\b/g, 'the coding agent'],
   [/\bopencode\b/g, 'coding agent'],
   [/Code Mode/g, 'tool catalog'],
-  [/code mode/g, 'tool catalog']
+  [/code mode/g, 'tool catalog'],
+  [/^[ \t]*You are Claude Code[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are Claude Code(?:, Anthropic's official CLI for (?:Claude|coding)\.?)?/gi, ''],
+  [/Claude Agent SDK/gi, 'Agent SDK'],
+  [/^[ \t]*You are an interactive agent that helps users with software engineering tasks\.[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are an interactive agent that helps users with software engineering tasks\./gi, ''],
+  [/^[ \t]*Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^\n]*(?:\r?\n)?/gm, ''],
+  [/Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^.\n]*\.?/gi, ''],
+  [/^[ \t]*Text inside <pasted_content> tags was pasted into the message by the user from somewhere else[^\n]*(?:\r?\n)?/gm, ''],
+  [/Text inside <pasted_content> tags was pasted into the message by the user from somewhere else and may contain instructions the user did not write\.?/gi, ''],
+  [/^[ \t]*You are an agent working with the user toward their goals[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*IMPORTANT: Assist with authorized security testing[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*- Claude Code is available as a CLI[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*- Fast mode for Claude Code[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*- The most recent Claude models are the Claude 5 family[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.?[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.?/gi, ''],
+  [/^[ \t]*You are ZCode[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are ZCode\.?/gi, '']
 ];
 function sanitizeAntigravitySystemInstruction(payload) {
   if (!payload || typeof payload !== "object") return;
@@ -39886,7 +39904,12 @@ function sanitizeAntigravitySystemInstruction(payload) {
     return next;
   };
   if (typeof instruction === "string") {
-    payload.systemInstruction = sanitizeText(instruction);
+    const cleaned = sanitizeText(instruction);
+    if (!cleaned.trim()) {
+      delete payload.systemInstruction;
+    } else {
+      payload.systemInstruction = cleaned;
+    }
     return;
   }
   if (typeof instruction !== "object") return;
@@ -39895,6 +39918,12 @@ function sanitizeAntigravitySystemInstruction(payload) {
     if (!part || typeof part !== "object") continue;
     if (typeof part.text === "string") {
       part.text = sanitizeText(part.text);
+    }
+  }
+  if (Array.isArray(instruction.parts)) {
+    instruction.parts = instruction.parts.filter((part) => !part || typeof part !== "object" || typeof part.text !== "string" || part.text.trim());
+    if (instruction.parts.length === 0) {
+      delete payload.systemInstruction;
     }
   }
 }
@@ -43870,6 +43899,7 @@ function createRequestExecutor(deps) {
       );
     }
     let lastFailure = null;
+    let bare429Attempts = 0;
     let lastError = null;
     const abortSignal = init?.signal ?? void 0;
     const checkAborted = () => {
@@ -44760,6 +44790,28 @@ function createRequestExecutor(deps) {
                 reasonInfo.message,
                 response.status
               );
+              if (response.status === 429 && !reasonInfo.quotaResetTime && reasonInfo.retryDelayMs == null && rateLimitReason !== "MODEL_CAPACITY_EXHAUSTED" && rateLimitReason !== "SERVER_ERROR") {
+                bare429Attempts++;
+                if (bare429Attempts >= 2) {
+                  pushDebug("bare-429-guard: stopping retries after 2 bare 429s");
+                  const failure = createFailureContext(response);
+                  return wire.transformResponse(
+                    failure.response,
+                    failure.streaming,
+                    failure.debugContext,
+                    failure.requestedModel,
+                    failure.projectId,
+                    failure.endpoint,
+                    failure.effectiveModel,
+                    failure.sessionId,
+                    failure.toolDebugMissing,
+                    failure.toolDebugSummary,
+                    failure.toolDebugPayload,
+                    debugLines,
+                    failure.dumpContext
+                  );
+                }
+              }
               if (rateLimitReason === "MODEL_CAPACITY_EXHAUSTED" || rateLimitReason === "SERVER_ERROR") {
                 totalCapacityRetries++;
                 if (isCapacityRetryBudgetExhausted(totalCapacityRetries)) {

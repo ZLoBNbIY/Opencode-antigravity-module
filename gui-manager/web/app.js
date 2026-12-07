@@ -1525,6 +1525,7 @@ function renderGoogleTab() {
         <div class="acc-actions">
           ${!isAct && isEnabled ? `<button class="btn-primary" data-action="activate">⭐ Сделать активным</button>` : ''}
           <button class="btn-secondary" data-action="test">🩺 Проверить</button>
+          <button class="btn-secondary" data-action="reconnect" title="Обновить OAuth-токены без сброса настроек">🔄 Переподключить</button>
           <button class="btn-secondary" style="color:var(--accent-red);" data-action="delete" aria-label="Удалить аккаунт">🗑</button>
         </div>
         <div class="acc-switches" style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
@@ -1548,6 +1549,7 @@ function renderGoogleTab() {
       if (Number.isInteger(idx) && idx >= 0) void activateGoogleAccount(idx);
     });
     card.querySelector('[data-action="test"]')?.addEventListener('click', () => testGoogleAccount(acc.id || acc.email));
+    card.querySelector('[data-action="reconnect"]')?.addEventListener('click', () => reconnectGoogleAccount(acc.id || acc.email));
     card.querySelector('[data-action="delete"]')?.addEventListener('click', () => deleteGoogleAccount(acc.id || acc.email));
     card.querySelector('[data-action="toggle-enabled"]')?.addEventListener('change', event => toggleGoogleEnabled(acc.id || acc.email, event.target.checked, event.target));
     card.querySelector('[data-action="candidate"]')?.addEventListener('change', event => toggleCandidate(acc.id || acc.email, event.target.checked, event.target));
@@ -1665,6 +1667,7 @@ function renderOpenAiTab() {
         <div class="acc-actions">
           ${!isAct && isEnabled ? `<button class="btn-primary" data-action="activate">⭐ Сделать активным</button>` : ''}
           <button class="btn-secondary" data-action="test">⚡ Проверить</button>
+          <button class="btn-secondary" data-action="reconnect" title="Обновить OAuth-токены без сброса настроек">🔄 Переподключить</button>
           <button class="btn-secondary" style="color:var(--accent-red);" data-action="delete" aria-label="Удалить аккаунт">🗑</button>
         </div>
         <div class="acc-switches" style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
@@ -1682,6 +1685,7 @@ function renderOpenAiTab() {
 
     card.querySelector('[data-action="activate"]')?.addEventListener('click', () => activateOpenAiAccount(accId));
     card.querySelector('[data-action="test"]')?.addEventListener('click', () => testOpenAiAccount(accId));
+    card.querySelector('[data-action="reconnect"]')?.addEventListener('click', () => reconnectOpenAiAccount(accId));
     card.querySelector('[data-action="delete"]')?.addEventListener('click', () => deleteOpenAiAccount(accId));
     card.querySelector('[data-action="toggle-enabled"]')?.addEventListener('change', event => toggleOpenAiEnabled(accId, event.target.checked, event.target));
     card.querySelector('[data-action="candidate"]')?.addEventListener('change', event => toggleOpenAiCandidate(accId, event.target.checked, event.target));
@@ -2942,6 +2946,28 @@ async function addGoogleAccount() {
   }
 }
 
+async function reconnectGoogleAccount(id) {
+  if (!window.pywebview?.api || accountLogins.has('google')) {
+    if (accountLogins.has('google')) showToast('Вход в Google уже выполняется в браузере');
+    return;
+  }
+  accountLogins.add('google');
+  showToast('Открываем браузер для переподключения Google...');
+  try {
+    const res = await window.pywebview.api.reconnect_google_account(id);
+    if (!res || res.status === 'error') {
+      showToast(res?.message || 'Ошибка переподключения Google');
+      return;
+    }
+    showToast(res.message || 'Google аккаунт переподключён');
+    await refreshState();
+  } catch (e) {
+    showToast(`Ошибка переподключения Google: ${e?.message || e}`);
+  } finally {
+    accountLogins.delete('google');
+  }
+}
+
 async function activateGoogleAccount(idx) {
   if (!window.pywebview?.api) return;
   try {
@@ -3104,6 +3130,28 @@ async function toggleOpenAiCandidate(id, enabled, input = null) {
 
 async function addOpenAiAccount() {
   await loginAccount('openai', 'add_openai_account', 'ChatGPT');
+}
+
+async function reconnectOpenAiAccount(id) {
+  if (!window.pywebview?.api || accountLogins.has('openai')) {
+    if (accountLogins.has('openai')) showToast('Вход в ChatGPT уже выполняется в браузере');
+    return;
+  }
+  accountLogins.add('openai');
+  showToast('Открываем браузер для переподключения ChatGPT...');
+  try {
+    const res = await window.pywebview.api.reconnect_openai_account(id);
+    if (!res || res.status === 'error') {
+      showToast(res?.message || 'Ошибка переподключения ChatGPT');
+      return;
+    }
+    showToast(res.message || 'ChatGPT аккаунт переподключён');
+    await refreshState();
+  } catch (e) {
+    showToast(`Ошибка переподключения ChatGPT: ${e?.message || e}`);
+  } finally {
+    accountLogins.delete('openai');
+  }
 }
 
 async function addClaudeAccount() {

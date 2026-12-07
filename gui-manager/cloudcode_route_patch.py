@@ -278,9 +278,92 @@ PROMPT_FIX_BLOCK = r'''var ANTIGRAVITY_BLOCKED_SYSTEM_INSTRUCTION_PATTERNS = [
   [/\bOpenCode\b/g, 'the coding agent'],
   [/\bopencode\b/g, 'coding agent'],
   [/Code Mode/g, 'tool catalog'],
-  [/code mode/g, 'tool catalog']
+  [/code mode/g, 'tool catalog'],
+  [/^[ \t]*You are Claude Code[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are Claude Code(?:, Anthropic's official CLI for (?:Claude|coding)\.?)?/gi, ''],
+  [/Claude Agent SDK/gi, 'Agent SDK'],
+  [/^[ \t]*You are an interactive agent that helps users with software engineering tasks\.[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are an interactive agent that helps users with software engineering tasks\./gi, ''],
+  [/^[ \t]*Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^\n]*(?:\r?\n)?/gm, ''],
+  [/Dual-use security tools\s*\([^)]*\)\s*require clear authorization context:[^.\n]*\.?/gi, ''],
+  [/^[ \t]*Text inside <pasted_content> tags was pasted into the message by the user from somewhere else[^\n]*(?:\r?\n)?/gm, ''],
+  [/Text inside <pasted_content> tags was pasted into the message by the user from somewhere else and may contain instructions the user did not write\.?/gi, ''],
+  [/^[ \t]*You are an agent working with the user toward their goals[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*IMPORTANT: Assist with authorized security testing[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*- Claude Code is available as a CLI[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*- Fast mode for Claude Code[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*- The most recent Claude models are the Claude 5 family[^\n]*(?:\r?\n)?/gm, ''],
+  [/^[ \t]*You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.?[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are Codex,\s*(?:a\s+)?(?:coding\s+)?agent\s+based\s+on\s+[^.\r\n"]+\.?/gi, ''],
+  [/^[ \t]*You are ZCode[^\n]*(?:\r?\n)?/gm, ''],
+  [/You are ZCode\.?/gi, '']
 ];
 function sanitizeAntigravitySystemInstruction(payload) {
+  if (!payload || typeof payload !== "object") return;
+  const instruction = payload.systemInstruction;
+  if (!instruction) return;
+  const sanitizeText = (text) => {
+    let next = text;
+    for (const [pattern, replacement] of ANTIGRAVITY_BLOCKED_SYSTEM_INSTRUCTION_PATTERNS) {
+      next = next.replace(pattern, replacement);
+    }
+    return next;
+  };
+  if (typeof instruction === "string") {
+    const cleaned = sanitizeText(instruction);
+    if (!cleaned.trim()) {
+      delete payload.systemInstruction;
+    } else {
+      payload.systemInstruction = cleaned;
+    }
+    return;
+  }
+  if (typeof instruction !== "object") return;
+  const parts = Array.isArray(instruction.parts) ? instruction.parts : [];
+  for (const part of parts) {
+    if (!part || typeof part !== "object") continue;
+    if (typeof part.text === "string") {
+      part.text = sanitizeText(part.text);
+    }
+  }
+  if (Array.isArray(instruction.parts)) {
+    instruction.parts = instruction.parts.filter((part) => !part || typeof part !== "object" || typeof part.text !== "string" || part.text.trim());
+    if (instruction.parts.length === 0) {
+      delete payload.systemInstruction;
+    }
+  }
+}
+'''
+PROMPT_FIX_CALL_ANCHOR = '''        if ("system_instruction" in requestPayload) {
+          requestPayload.systemInstruction = requestPayload.system_instruction;
+          delete requestPayload.system_instruction;
+        }'''
+PROMPT_TABLE, _, PROMPT_FUNCTION = PROMPT_FIX_BLOCK.partition(PROMPT_FIX_MARKER)
+PROMPT_FUNCTION = PROMPT_FIX_MARKER + PROMPT_FUNCTION
+PROMPT_TABLE_NAME = "var ANTIGRAVITY_BLOCKED_SYSTEM_INSTRUCTION_PATTERNS = ["
+LEGACY_PROMPT_TABLES = (
+    PROMPT_TABLE_NAME + '''
+  [/tools\\.opencode\\.session_move/gi, 'tools.opencode["session_move"]']
+];
+''',
+    PROMPT_TABLE_NAME + '''
+  [/tools\\.opencode\\.([A-Za-z0-9_]+)/gi, 'tools["agent"]["$1"]'],
+  [/\\bOpenCode\\b/g, 'the coding agent'],
+  [/\\bopencode\\b/g, 'coding agent']
+];
+''',
+    PROMPT_TABLE_NAME + '''
+  [/tools\\.opencode\\.([A-Za-z0-9_]+)/gi, 'tools["agent"]["$1"]'],
+  [/tools\\["agent"\\]\\["([A-Za-z0-9_]+)"\\]/g, 'tools.$1'],
+  [/\\bOpenCode\\b/g, 'the coding agent'],
+  [/\\bopencode\\b/g, 'coding agent'],
+  [/Code Mode/g, 'tool catalog'],
+  [/code mode/g, 'tool catalog']
+];
+''',
+)
+LEGACY_PROMPT_FUNCTIONS = (
+    r'''function sanitizeAntigravitySystemInstruction(payload) {
   if (!payload || typeof payload !== "object") return;
   const instruction = payload.systemInstruction;
   if (!instruction) return;
@@ -304,24 +387,6 @@ function sanitizeAntigravitySystemInstruction(payload) {
     }
   }
 }
-'''
-PROMPT_FIX_CALL_ANCHOR = '''        if ("system_instruction" in requestPayload) {
-          requestPayload.systemInstruction = requestPayload.system_instruction;
-          delete requestPayload.system_instruction;
-        }'''
-PROMPT_TABLE, _, PROMPT_FUNCTION = PROMPT_FIX_BLOCK.partition(PROMPT_FIX_MARKER)
-PROMPT_FUNCTION = PROMPT_FIX_MARKER + PROMPT_FUNCTION
-PROMPT_TABLE_NAME = "var ANTIGRAVITY_BLOCKED_SYSTEM_INSTRUCTION_PATTERNS = ["
-LEGACY_PROMPT_TABLES = (
-    PROMPT_TABLE_NAME + '''
-  [/tools\\.opencode\\.session_move/gi, 'tools.opencode["session_move"]']
-];
-''',
-    PROMPT_TABLE_NAME + '''
-  [/tools\\.opencode\\.([A-Za-z0-9_]+)/gi, 'tools["agent"]["$1"]'],
-  [/\\bOpenCode\\b/g, 'the coding agent'],
-  [/\\bopencode\\b/g, 'coding agent']
-];
 ''',
 )
 
@@ -338,6 +403,11 @@ def _plan_prompt_fix(source: str) -> str | None:
         old_table = legacy.replace("\n", eol)
         if source.count(PROMPT_TABLE_NAME) == 1 and source.count(old_table) == 1:
             source = source.replace(old_table, table, 1)
+            break
+    for legacy_fn in LEGACY_PROMPT_FUNCTIONS:
+        old_fn = legacy_fn.replace("\n", eol)
+        if source.count(PROMPT_FIX_MARKER) == 1 and source.count(old_fn) == 1:
+            source = source.replace(old_fn, helper, 1)
             break
     for marker, block in ((PROMPT_TABLE_NAME, table), (PROMPT_FIX_MARKER, helper)):
         if source.count(marker) > 1 or (marker in source and block not in source):

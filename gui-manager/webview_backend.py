@@ -2353,6 +2353,9 @@ class HubApi:
             tokenlavka_manager.disconnect()
         return True
 
+    def reconnect_google_account(self, aid_or_email: str | None = None) -> dict:
+        return self.add_google_account()
+
     def add_google_account(self) -> dict:
         if not self._login_locks["google"].acquire(blocking=False):
             return {"status": "error", "message": "Вход в Google уже выполняется"}
@@ -2559,6 +2562,20 @@ class HubApi:
             return {"status": "error", "message": "Вход в ChatGPT уже выполняется"}
         try:
             success, message, account = openai_manager.login_openai_browser(timeout=300)
+            return {"status": "ok" if success and account else "error", "message": message}
+        except Exception as exc:
+            return {"status": "error", "message": str(exc)}
+        finally:
+            self._login_locks["openai"].release()
+
+    def reconnect_openai_account(self, aid_or_email: str) -> dict:
+        if not self._login_locks["openai"].acquire(blocking=False):
+            return {"status": "error", "message": "Вход в ChatGPT уже выполняется"}
+        try:
+            success, message, account = openai_manager.login_openai_browser(
+                timeout=300,
+                reconnect_id=aid_or_email,
+            )
             return {"status": "ok" if success and account else "error", "message": message}
         except Exception as exc:
             return {"status": "error", "message": str(exc)}

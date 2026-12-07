@@ -192,6 +192,35 @@ class PromptSanitizerPatchTests(unittest.TestCase):
                 "newer stock bundle\n",
             )
 
+    def test_sanitizer_block_strips_9router_identity_patterns_and_upgrades_legacy_table(self):
+        from cloudcode_route_patch import (
+            LEGACY_PROMPT_FUNCTIONS,
+            LEGACY_PROMPT_TABLES,
+            PROMPT_FIX_BLOCK,
+            PROMPT_FIX_CALL_ANCHOR,
+            _plan_prompt_fix,
+        )
+
+        self.assertIn("You are Claude Code", PROMPT_FIX_BLOCK)
+        self.assertIn("You are Codex", PROMPT_FIX_BLOCK)
+        self.assertIn("You are ZCode", PROMPT_FIX_BLOCK)
+        self.assertIn("Dual-use security tools", PROMPT_FIX_BLOCK)
+        self.assertIn("delete payload.systemInstruction", PROMPT_FIX_BLOCK)
+
+        legacy_bundle = (
+            "function sanitizeRequestPayloadForAntigravity(payload) {\n  return payload;\n}\n"
+            + LEGACY_PROMPT_TABLES[-1]
+            + LEGACY_PROMPT_FUNCTIONS[0]
+            + "function buildRequest(requestPayload) {\n"
+            + PROMPT_FIX_CALL_ANCHOR
+            + "\n  return requestPayload;\n}\n"
+        )
+        upgraded = _plan_prompt_fix(legacy_bundle)
+        self.assertIsNotNone(upgraded)
+        self.assertIn("You are Claude Code", upgraded)
+        self.assertNotIn(LEGACY_PROMPT_TABLES[-1], upgraded)
+        self.assertNotIn(LEGACY_PROMPT_FUNCTIONS[0], upgraded)
+
 
 if __name__ == "__main__":
     unittest.main()

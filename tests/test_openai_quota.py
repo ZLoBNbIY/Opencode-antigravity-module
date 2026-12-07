@@ -195,6 +195,31 @@ class OpenAiQuotaTests(unittest.TestCase):
         self.assertIn('Hello from ChatGPT', res['response_text'])
         self.assertIn('gpt-5.6-sol', res['message'])
 
+    def test_refresh_all_clears_stale_locks_when_usage_recovers(self):
+        accounts = [{
+            'id': 'acc_1',
+            'accountId': 'acc_1',
+            'is_active': True,
+            'rateLimitedUntil': '2026-12-07T00:00:00Z',
+            'locked_until': 9999999999,
+            'last_error': '429 rate limited',
+        }]
+        fresh_quota = {
+            'status': 'ok',
+            'allowed': True,
+            'limit_reached': False,
+            'primary': {'remaining_percent': 80, 'used_percent': 20},
+            'secondary': {'remaining_percent': 90, 'used_percent': 10},
+        }
+        with patch('openai_manager.load_openai_accounts', return_value=accounts), \
+             patch('openai_manager.fetch_openai_usage', return_value=fresh_quota), \
+             patch('openai_manager.save_openai_accounts', return_value=True), \
+             patch('openai_manager.check_and_auto_rotate_openai', return_value=(False, '')):
+            loaded, _ = openai_manager.refresh_all_openai_accounts()
+        self.assertNotIn('rateLimitedUntil', loaded[0])
+        self.assertNotIn('locked_until', loaded[0])
+        self.assertNotIn('last_error', loaded[0])
+
 
 if __name__ == '__main__':
     unittest.main()

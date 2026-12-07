@@ -1252,6 +1252,23 @@ def refresh_all_openai_accounts() -> tuple[list[dict], str | None]:
                 continue
             target["quota"] = acc.get("quota")
             target["last_used"] = acc.get("last_used")
+            quota_info = target.get("quota")
+            if (
+                isinstance(quota_info, dict)
+                and quota_info.get("status") == "ok"
+                and not _openai_quota_exhausted(quota_info)
+                and quota_info.get("allowed") is not False
+                and quota_info.get("limit_reached") is not True
+            ):
+                for stale_key in (
+                    "rateLimitedUntil",
+                    "rate_limited_until",
+                    "locked_until",
+                    "last_error",
+                    "error",
+                    "disabled_reason",
+                ):
+                    target.pop(stale_key, None)
             token_changed = (
                 acc.get("refresh") != orig_refresh
                 or acc.get("access") != orig_access
@@ -1384,7 +1401,7 @@ class _OAuthServer(HTTPServer):
         self.done_event = threading.Event()
 
 
-def login_openai_browser(timeout: int = 300) -> tuple[bool, str, dict | None]:
+def login_openai_browser(timeout: int = 300, reconnect_id: str | None = None) -> tuple[bool, str, dict | None]:
     """
     Initiates browser-based OAuth PKCE login for ChatGPT/OpenAI,
     listens for callback on localhost:1455, exchanges tokens,
@@ -1495,27 +1512,60 @@ def login_openai_browser(timeout: int = 300) -> tuple[bool, str, dict | None]:
     except Exception as e:
         print(f"[OpenAI Manager] Usage fetch error after login ({type(e).__name__})")
 
-    # Add to accounts pool
+    # Add to accounts pool (or update existing row in place on reconnect)
     with _accounts_lock:
         accounts = load_openai_accounts()
-        # Replace existing account with same accountId or email, or append
-        existing_idx = next(
-            (i for i, a in enumerate(accounts) if a.get("accountId") == account_id or a.get("email") == new_account["email"]),
-            None
-        )
+        existing_idx = None
+        if reconnect_id:
+            existing_idx = next(
+                (
+                    i for i, a in enumerate(accounts)
+                    if _openai_account_identity(a) == reconnect_id
+                    or a.get("id") == reconnect_id
+                    or a.get("accountId") == reconnect_id
+                ),
+                None,
+            )
+        if existing_idx is None:
+            existing_idx = next(
+                (i for i, a in enumerate(accounts) if a.get("accountId") == account_id or (new_account["email"] and a.get("email") == new_account["email"])),
+                None
+            )
 
         if existing_idx is not None:
-            accounts[existing_idx] = new_account
+            existing = dict(accounts[existing_idx])
+            preserved_active = bool(existing.get("is_active")) if reconnect_id else True
+            for stale_key in (
+                "rateLimitedUntil",
+                "rate_limited_until",
+                "locked_until",
+                "last_error",
+                "error",
+                "disabled_reason",
+            ):
+                existing.pop(stale_key, None)
+            merged = {
+                **existing,
+                **new_account,
+                "id": existing.get("id") or new_account["id"],
+                "added_at": existing.get("added_at") or new_account["added_at"],
+                "name": existing.get("name") or new_account["name"],
+                "is_active": preserved_active,
+            }
+            accounts[existing_idx] = merged
+            saved_account = merged
         else:
             accounts.append(new_account)
+            saved_account = new_account
 
-        # Set as active in auth.json
-        for a in accounts:
-            a["is_active"] = (a is new_account)
+        if not reconnect_id or saved_account.get("is_active"):
+            for a in accounts:
+                a["is_active"] = (a is saved_account)
 
         if not save_openai_accounts(accounts):
             return False, "Не удалось сохранить аккаунт ChatGPT на диск.", None
-        if not write_active_auth_openai(new_account):
-            return False, "Аккаунт сохранён в Hub, но не удалось активировать его в OpenCode.", new_account
+        if saved_account.get("is_active") and not write_active_auth_openai(saved_account):
+            return False, "Аккаунт сохранён в Hub, но не удалось активировать его в OpenCode.", saved_account
 
-    return True, f"Аккаунт {new_account['email']} успешно подключен!", new_account
+    action_word = "переподключен" if reconnect_id else "подключен"
+    return True, f"Аккаунт {saved_account.get('email') or account_id} успешно {action_word}!", saved_account
