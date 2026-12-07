@@ -3158,38 +3158,104 @@ async function addClaudeAccount() {
   await loginAccount('claude', 'add_claude_account', 'Claude');
 }
 
-async function checkUpdates() {
-  if (!window.pywebview?.api) return;
+let updateCheckInFlight = false;
+let pendingUpdateCommit = '';
+let dismissedUpdateCommit = '';
+
+function setUpdateStatusText(text, isHighlight = false) {
+  const statusEl = document.getElementById('hub-update-status');
+  if (!statusEl) return;
+  statusEl.textContent = text || '';
+  statusEl.style.color = isHighlight ? 'var(--accent-cyan)' : 'var(--text-muted)';
+}
+
+function showUpdateBanner(message, commit) {
+  pendingUpdateCommit = commit || '';
+  const banner = document.getElementById('hub-update-banner');
+  const msgEl = document.getElementById('hub-update-banner-message');
+  if (!banner || !msgEl) return;
+  msgEl.textContent = message || 'Доступно обновление AI HUB';
+  banner.style.display = 'flex';
+}
+
+function hideUpdateBanner() {
+  const banner = document.getElementById('hub-update-banner');
+  if (banner) banner.style.display = 'none';
+}
+
+function dismissUpdateBanner() {
+  if (pendingUpdateCommit) dismissedUpdateCommit = pendingUpdateCommit;
+  hideUpdateBanner();
+}
+
+async function applyAvailableUpdate() {
+  if (!window.pywebview?.api || !pendingUpdateCommit) return;
+  const applyBtn = document.getElementById('btn-apply-update-banner');
+  const originalText = applyBtn ? applyBtn.textContent : '';
+  if (applyBtn) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = 'Загрузка...';
+  }
+  showToast("Загрузка и установка обновления с GitHub...");
+  try {
+    const updateRes = await window.pywebview.api.apply_update(pendingUpdateCommit);
+    if (updateRes && updateRes.ok) {
+      hideUpdateBanner();
+      if (updateRes.closing) {
+        showToast(updateRes.message || "Установщик запущен, AI HUB закрывается...");
+      } else {
+        alert(updateRes.message || "Проверьте изменения перед перезапуском AI HUB.");
+      }
+    } else {
+      alert(`Не удалось установить обновление:\n${updateRes?.message || 'Ошибка обновления'}`);
+    }
+  } catch (e) {
+    alert(`Не удалось установить обновление:\n${e?.message || e}`);
+  } finally {
+    if (applyBtn) {
+      applyBtn.disabled = false;
+      applyBtn.textContent = originalText || 'Обновить сейчас';
+    }
+  }
+}
+
+async function checkUpdates(options = {}) {
+  const silent = Boolean(options && options.silent);
+  if (!window.pywebview?.api || updateCheckInFlight) return;
+  updateCheckInFlight = true;
   const btn = document.getElementById('btn-check-updates');
   const originalHtml = btn ? btn.innerHTML : '';
-  if (btn) {
+  if (btn && !silent) {
     btn.disabled = true;
     btn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:6px; animation: spin 1s linear infinite;"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg><span>Проверка...</span>`;
   }
-  showToast("Проверка обновлений с GitHub...");
+  if (!silent) showToast("Проверка обновлений с GitHub...");
   try {
     const res = await window.pywebview.api.check_updates();
     if (res && res.has_update) {
-      if (confirm(`${res.message}\n\nЗагрузить и применить обновление сейчас?`)) {
-        showToast("Загрузка и установка обновления с GitHub...");
-        const updateRes = await window.pywebview.api.apply_update(res.remote_commit);
-        if (updateRes && updateRes.ok) {
-          if (updateRes.closing) {
-            showToast(updateRes.message || "Установщик запущен, AI HUB закрывается...");
-          } else {
-            alert(updateRes.message || "Проверьте изменения перед перезапуском AI HUB.");
-          }
-        } else {
-          alert(`Не удалось установить обновление:\n${updateRes?.message || 'Ошибка обновления'}`);
-        }
+      setUpdateStatusText(res.message, true);
+      if (!silent || res.remote_commit !== dismissedUpdateCommit) {
+        showUpdateBanner(res.message, res.remote_commit);
       }
+      if (!silent && confirm(`${res.message}\n\nЗагрузить и применить обновление сейчас?`)) {
+        pendingUpdateCommit = res.remote_commit || '';
+        await applyAvailableUpdate();
+      }
+    } else if (res && res.status === 'error') {
+      setUpdateStatusText(res.message || 'Ошибка проверки обновлений', false);
+      if (!silent) showToast(res.message || "Не удалось проверить обновления");
     } else {
-      showToast(res?.message || "У вас установлена последняя версия");
+      pendingUpdateCommit = '';
+      hideUpdateBanner();
+      const upToDateMsg = res?.message || "У вас установлена последняя версия";
+      setUpdateStatusText(upToDateMsg, false);
+      if (!silent) showToast(upToDateMsg);
     }
   } catch (e) {
-    showToast(`Ошибка проверки обновлений: ${e}`);
+    if (!silent) showToast(`Ошибка проверки обновлений: ${e}`);
   } finally {
-    if (btn) {
+    updateCheckInFlight = false;
+    if (btn && !silent) {
       btn.disabled = false;
       btn.innerHTML = originalHtml;
     }
@@ -3308,6 +3374,9 @@ function initializeHub() {
     void refreshState();
     void refreshOpenCodePatchStatuses();
   }, 10000);
+  // Automatic background update check shortly after launch and every 6 hours.
+  setTimeout(() => void checkUpdates({ silent: true }), 4000);
+  setInterval(() => void checkUpdates({ silent: true }), 6 * 60 * 60 * 1000);
 }
 window.addEventListener('pywebviewready', initializeHub);
 initializeHub();

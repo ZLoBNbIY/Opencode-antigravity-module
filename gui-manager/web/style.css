@@ -1529,3 +1529,42 @@ input:not([type=checkbox]):focus-visible, select:focus-visible {
   outline-offset: 2px;
   box-shadow: none;
 }
+
+.hub-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: rgba(67, 199, 208, 0.12);
+  border: 1px solid rgba(67, 199, 208, 0.35);
+  backdrop-filter: blur(18px);
+}
+.hub-update-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.hub-update-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #062124;
+  background: var(--accent-cyan);
+}
+.hub-update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

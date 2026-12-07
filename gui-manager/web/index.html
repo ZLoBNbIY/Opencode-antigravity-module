@@ -113,6 +113,16 @@
   <!-- Content Area -->
   <main class="content-area">
     <div class="main-scroll" id="main-scroll">
+      <div class="hub-update-banner" id="hub-update-banner" role="status" style="display:none;">
+        <div class="hub-update-banner-text">
+          <span class="hub-update-badge">Обновление</span>
+          <span id="hub-update-banner-message">Доступна новая версия AI HUB</span>
+        </div>
+        <div class="hub-update-banner-actions">
+          <button type="button" class="btn-primary" id="btn-apply-update-banner" onclick="applyAvailableUpdate()">Обновить сейчас</button>
+          <button type="button" class="btn-secondary" id="btn-dismiss-update-banner" onclick="dismissUpdateBanner()" aria-label="Скрыть уведомление об обновлении">✕</button>
+        </div>
+      </div>
 
       <!-- ===============================================================
            TAB 1: NETWORK & ROUTING (Variant 3 - Exact Layout)
@@ -787,6 +797,7 @@
             <div>
               <div style="font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 4px;">Обновление AI HUB</div>
               <div style="font-size: 12px; color: var(--text-secondary);">Синхронизация и загрузка последних обновлений интерфейса и модулей с GitHub</div>
+              <div id="hub-update-status" style="font-size: 12px; color: var(--text-muted); margin-top: 6px;"></div>
             </div>
             <button class="btn-primary" id="btn-check-updates" onclick="checkUpdates()">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:6px;"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg><span>Проверить обновления с GitHub</span>

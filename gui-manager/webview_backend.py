@@ -3535,6 +3535,7 @@ class HubApi:
                             {"kind": "release", "download_url": download_url, "sha256_url": sha256_url},
                         )
                 if info.get("error"):
+                    hub_logging.log.warning("Release update check error: %s", info["error"])
                     return {"status": "error", "message": f"Ошибка проверки: {info['error']}"}
                 if info.get("has_update"):
                     return {

@@ -323,6 +323,23 @@ def _direct_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+def _check_latest_release_via_redirect(timeout: int = 12) -> tuple[str, str, str]:
+    """Fallback when api.github.com is rate-limited: resolve github.com/.../releases/latest redirect."""
+    latest_url = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+    req = urllib.request.Request(latest_url, headers={"User-Agent": "Antigravity-Hub-Updater/2.0"})
+    with _direct_opener().open(req, timeout=timeout) as resp:
+        final_url = resp.geturl() or ""
+    match = re.search(r"/releases/tag/([^/?#]+)$", final_url)
+    if not match:
+        raise ValueError("Не удалось определить последний релиз по redirect URL")
+    tag_name = match.group(1).strip()
+    if parse_version(tag_name) is None:
+        raise ValueError(f"Некорректный тег релиза: {tag_name!r}")
+    download_url = f"{ALLOWED_RELEASE_DOWNLOAD_PREFIX}{tag_name}/{INSTALLER_ASSET_NAME}"
+    sha256_url = f"{ALLOWED_RELEASE_DOWNLOAD_PREFIX}{tag_name}/{INSTALLER_SHA256_NAME}"
+    return tag_name, download_url, sha256_url
+
+
 def check_for_release_update(current_version: str, timeout: int = 12) -> dict:
     """Check GitHub Releases API for a newer AntigravityHub-Setup-x64.exe release."""
     local_ver = parse_version(current_version)
@@ -396,16 +413,31 @@ def check_for_release_update(current_version: str, timeout: int = 12) -> dict:
             "error": None,
         }
     except Exception as exc:
-        return {
-            "has_update": False,
-            "local_version": local_label,
-            "remote_version": "",
-            "release_tag": "",
-            "release_name": "",
-            "download_url": "",
-            "sha256_url": "",
-            "error": str(exc),
-        }
+        try:
+            tag_name, download_url, sha256_url = _check_latest_release_via_redirect(timeout=timeout)
+            remote_ver = parse_version(tag_name)
+            remote_label = tag_name if tag_name.startswith("v") else f"v{tag_name}"
+            return {
+                "has_update": bool(remote_ver and remote_ver > local_ver),
+                "local_version": local_label,
+                "remote_version": remote_label,
+                "release_tag": tag_name,
+                "release_name": remote_label,
+                "download_url": download_url,
+                "sha256_url": sha256_url,
+                "error": None,
+            }
+        except Exception:
+            return {
+                "has_update": False,
+                "local_version": local_label,
+                "remote_version": "",
+                "release_tag": "",
+                "release_name": "",
+                "download_url": "",
+                "sha256_url": "",
+                "error": str(exc),
+            }
 
 
 def download_and_verify_installer(

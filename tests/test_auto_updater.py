@@ -211,6 +211,32 @@ class AutoUpdaterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             auto_updater.download_and_verify_installer("https://evil.example.com/Setup.exe")
 
+    def test_check_for_release_update_falls_back_to_redirect_on_api_error(self):
+        import io
+        import urllib.error
+
+        class _RedirectResp(io.BytesIO):
+            def geturl(self):
+                return "https://github.com/ZLoBNbIY/Opencode-antigravity-module/releases/tag/v2.0.22"
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        class _FakeOpener:
+            def open(self, req, timeout=12):
+                if "api.github.com" in req.full_url:
+                    raise urllib.error.HTTPError(req.full_url, 403, "rate limit exceeded", {}, None)
+                return _RedirectResp(b"")
+
+        with patch.object(auto_updater, "_direct_opener", return_value=_FakeOpener()):
+            info = auto_updater.check_for_release_update("v2.0.20")
+        self.assertIsNone(info["error"])
+        self.assertTrue(info["has_update"])
+        self.assertEqual(info["remote_version"], "v2.0.22")
+        self.assertEqual(info["release_tag"], "v2.0.22")
+        self.assertTrue(info["download_url"].endswith("/v2.0.22/AntigravityHub-Setup-x64.exe"))
+
 
 if __name__ == "__main__":
     unittest.main()
