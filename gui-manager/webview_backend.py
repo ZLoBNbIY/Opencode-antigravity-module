@@ -2441,6 +2441,21 @@ class HubApi:
                 except Exception:
                     notes.append("квоты обновить не удалось")
 
+            # Ensure the Antigravity auth plugin is installed and registered in opencode.json
+            # before restarting OpenCode so google/antigravity-* models appear immediately.
+            try:
+                _cfg_dir, _ver, _configured = self._plugin_install_target()
+                if not _configured or not _plugin_cached(_ver):
+                    install_res = self.install_opencode_plugin()
+                    if install_res.get("ok"):
+                        try:
+                            import cloudcode_route_patch
+                            cloudcode_route_patch.sync_local_plugin_bundles()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
             # The plugin opens the account store once per process. Restart the
             # v2 background service so it reopens the store and picks up the new
             # account instead of answering 401 with the old in-memory token.
