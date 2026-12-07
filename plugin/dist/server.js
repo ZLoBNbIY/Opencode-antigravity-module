@@ -44614,6 +44614,7 @@ function toGaModelInfo(id, definition) {
     id,
     modelID: id,
     providerID: GA_PROVIDER_ID,
+    package: "@opencode/ai/providers/google",
     name: definition.name,
     capabilities: {
       tools: definition.tool_call,

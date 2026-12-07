@@ -2024,6 +2024,31 @@ def _identity_replacements(eol: str) -> list[tuple[str, str, str, bool]]:
             ),
             True,
         ),
+        (
+            "ga-model-package-google",
+            re.escape(lit(
+                "function toGaModelInfo(id, definition) {\n"
+                "  const variants = Object.entries(definition.variants ?? {}).filter(([, variant]) => variant.disabled !== true).map(([variantID]) => ({ id: variantID }));\n"
+                "  const released = Date.parse(definition.release_date);\n"
+                "  return {\n"
+                "    id,\n"
+                "    modelID: id,\n"
+                "    providerID: GA_PROVIDER_ID,\n"
+                "    name: definition.name,"
+            )),
+            lit(
+                "function toGaModelInfo(id, definition) {\n"
+                "  const variants = Object.entries(definition.variants ?? {}).filter(([, variant]) => variant.disabled !== true).map(([variantID]) => ({ id: variantID }));\n"
+                "  const released = Date.parse(definition.release_date);\n"
+                "  return {\n"
+                "    id,\n"
+                "    modelID: id,\n"
+                "    providerID: GA_PROVIDER_ID,\n"
+                "    package: \"@opencode/ai/providers/google\",\n"
+                "    name: definition.name,"
+            ),
+            True,
+        ),
     ]
 
 
@@ -2092,6 +2117,8 @@ def _plan_identity_fix(source: str) -> tuple[str | None, list[str]]:
     updated = source
     failed: list[str] = []
     for name, pattern, replacement, is_regex in _identity_replacements(eol):
+        if name == "ga-model-package-google" and "function toGaModelInfo(" not in updated:
+            continue
         applied = list(re.finditer(re.escape(replacement), updated))
         original = list(re.finditer(pattern if is_regex else re.escape(pattern), updated, re.DOTALL))
         if len(applied) == 1 and all(

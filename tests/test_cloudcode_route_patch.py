@@ -231,6 +231,29 @@ class CloudCodeRoutePatchTests(unittest.TestCase):
                 self.assertTrue(patch_auth_plugin_transport(include_local=True))
                 self.assertIn("parsed.provider_routes?.google", (local_dist / "server.js").read_text(encoding="utf-8"))
 
+    def test_ga_model_info_sets_google_package(self):
+        import cloudcode_route_patch
+        snippet = (
+            "function toGaModelInfo(id, definition) {\n"
+            "  const variants = Object.entries(definition.variants ?? {}).filter(([, variant]) => variant.disabled !== true).map(([variantID]) => ({ id: variantID }));\n"
+            "  const released = Date.parse(definition.release_date);\n"
+            "  return {\n"
+            "    id,\n"
+            "    modelID: id,\n"
+            "    providerID: GA_PROVIDER_ID,\n"
+            "    name: definition.name,\n"
+            "  };\n"
+            "}\n"
+        )
+        _, failed = cloudcode_route_patch._plan_identity_fix(snippet)
+        self.assertNotIn("ga-model-package-google", failed)
+        patched_snippet = snippet.replace(
+            "    providerID: GA_PROVIDER_ID,\n",
+            '    providerID: GA_PROVIDER_ID,\n    package: "@opencode/ai/providers/google",\n',
+        )
+        _, failed_again = cloudcode_route_patch._plan_identity_fix(patched_snippet)
+        self.assertNotIn("ga-model-package-google", failed_again)
+
 
 if __name__ == "__main__":
     unittest.main()
