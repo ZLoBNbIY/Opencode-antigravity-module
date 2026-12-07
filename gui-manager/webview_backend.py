@@ -671,6 +671,23 @@ def _find_cli_3113() -> Path | None:
                         candidates.append((st.st_mtime_ns, path))
                 except OSError:
                     continue
+        latest_dir = cache_dir / f"{package}@latest"
+        for pattern in (
+            f"*/node_modules/{package}/dist/cli.js",
+            f"node_modules/{package}/dist/cli.js",
+            "dist/cli.js",
+        ):
+            for path in latest_dir.glob(pattern):
+                try:
+                    pkg_json = path.parent.parent / "package.json"
+                    if pkg_json.is_file():
+                        meta = json.loads(pkg_json.read_text(encoding="utf-8-sig"))
+                        if meta.get("version") == "3.1.13":
+                            st = path.stat()
+                            if path.is_file() and st.st_size > 0:
+                                candidates.append((st.st_mtime_ns, path))
+                except (OSError, ValueError):
+                    continue
         direct_cli = cache_dir.parent / "node_modules" / package / "dist" / "cli.js"
         pkg_json = cache_dir.parent / "node_modules" / package / "package.json"
         try:
@@ -2369,6 +2386,12 @@ class HubApi:
                 if profile == "3.1.13" or has_relocated
                 else None
             )
+            if (profile == "3.1.13" or has_relocated) and cli_3113 is None:
+                try:
+                    self.install_opencode_plugin()
+                except Exception:
+                    pass
+                cli_3113 = _find_cli_3113()
             root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else CURRENT_DIR.parent
             login_runner_3113 = root / "plugin" / "dist" / "google-login-3113.mjs"
             notes = []
