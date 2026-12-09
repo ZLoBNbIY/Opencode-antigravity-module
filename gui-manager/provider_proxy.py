@@ -807,6 +807,15 @@ class _Handler(_BoundedHandler):
         body = self._read_body()
         if body is None:
             return
+        if body and host == "chatgpt.com" and path.split("?", 1)[0].endswith("/codex/responses"):
+            try:
+                import openai_manager
+                parsed_body = json.loads(body.decode("utf-8"))
+                cleaned_body = openai_manager.sanitize_codex_tools_payload(parsed_body)
+                if cleaned_body is not parsed_body:
+                    body = json.dumps(cleaned_body, ensure_ascii=False).encode("utf-8")
+            except Exception:
+                pass
         hop_headers = {"host", "proxy-authorization", "proxy-authenticate", "proxy-connection",
                        "connection", "keep-alive", "te", "trailer", "transfer-encoding",
                        "upgrade", "content-length", "expect"}

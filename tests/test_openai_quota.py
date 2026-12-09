@@ -220,6 +220,43 @@ class OpenAiQuotaTests(unittest.TestCase):
         self.assertNotIn('locked_until', loaded[0])
         self.assertNotIn('last_error', loaded[0])
 
+    def test_is_openai_quota_error_and_codex_tool_schema_sanitizer(self):
+        self.assertTrue(openai_manager.is_openai_quota_error(429, ''))
+        self.assertTrue(openai_manager.is_openai_quota_error(503, 'You exceeded your current quota'))
+        self.assertTrue(openai_manager.is_openai_quota_error(413, '{"code":"rate_limit_exceeded"}'))
+        self.assertFalse(openai_manager.is_openai_quota_error(500, 'Internal server error'))
+
+        payload = {
+            'tools': [{
+                'type': 'function',
+                'name': 'artifact',
+                'parameters': {
+                    'type': 'object',
+                    'required': ['tags', 'uniqueItems'],
+                    'properties': {
+                        'tags': {'type': 'array', 'items': {'type': 'string'}, 'uniqueItems': True},
+                        'name': {'type': 'string', 'pattern': r'^[^\p{Cc}]+$'},
+                        'ok_pattern': {'type': 'string', 'pattern': '^[a-z]+$'},
+                        'uniqueItems': {'type': 'boolean', 'default': {'uniqueItems': True}},
+                    },
+                    '$defs': {
+                        'UniqueList': {'type': 'array', 'items': {'type': 'string'}, 'uniqueItems': False},
+                    },
+                },
+            }],
+        }
+        cleaned = openai_manager.sanitize_codex_tools_payload(payload)
+        params = cleaned['tools'][0]['parameters']
+        self.assertEqual(params['required'], ['tags', 'uniqueItems'])
+        self.assertNotIn('uniqueItems', params['properties']['tags'])
+        self.assertNotIn('pattern', params['properties']['name'])
+        self.assertEqual(params['properties']['ok_pattern']['pattern'], '^[a-z]+$')
+        self.assertEqual(params['properties']['uniqueItems']['default'], {'uniqueItems': True})
+        self.assertNotIn('uniqueItems', params['$defs']['UniqueList'])
+        # Unchanged payload keeps identity (copy-on-write)
+        unchanged = {'tools': [{'type': 'function', 'name': 'ok', 'parameters': {'type': 'object', 'properties': {'a': {'type': 'string'}}}}]}
+        self.assertIs(openai_manager.sanitize_codex_tools_payload(unchanged), unchanged)
+
 
 if __name__ == '__main__':
     unittest.main()

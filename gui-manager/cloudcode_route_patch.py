@@ -527,6 +527,9 @@ function createHubQuotaBreaker() {
     "RATE_LIMIT_EXCEEDED", "DAILY_LIMIT_EXCEEDED", "USER_RATE_LIMIT_EXCEEDED"
   ].includes(typeof code === "string"
     ? code.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase() : "");
+  const quotaText = (text) => typeof text === "string" && (
+    /exceeded your current quota|quota exceeded|rate_limit_exceeded|tokens per minute|requests per minute/i.test(text)
+  );
   const rpcType = (detail, name) => detail?.["@type"] === `type.googleapis.com/google.rpc.${name}`;
   function absoluteTime(value) {
     if (typeof value === "number" || (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value))) {
@@ -560,6 +563,14 @@ function createHubQuotaBreaker() {
           ms += Number(part) * (unit === "h" ? 3_600_000 : unit === "m" ? 60_000 : 1000);
         delay(ms, 1);
       }
+    }
+    const msgHint = typeof body?.error?.message === "string" ? body.error.message : typeof body?.message === "string" ? body.message : "";
+    const resetMatch = msgHint.match(/(?:reset after|try again in)\s+((?:\d+h\s*)?(?:\d+m\s*)?(?:\d+(?:\.\d+)?s)?)/i);
+    if (resetMatch && resetMatch[1]) {
+      let ms = 0;
+      for (const [, part, unit] of resetMatch[1].matchAll(/(\d+(?:\.\d+)?)([hms])/g))
+        ms += Number(part) * (unit === "h" ? 3_600_000 : unit === "m" ? 60_000 : 1000);
+      if (ms > 0) delay(ms, 1);
     }
     return until;
   }
@@ -644,7 +655,7 @@ function createHubQuotaBreaker() {
         }
         return;
       }
-      if (response.status !== 429 && response.status !== 409) return;
+      if (![409, 413, 429, 503].includes(response.status)) return;
       const state = stateFor(key, now, true);
       const successes = state.successes;
       state.pending++;
@@ -654,10 +665,13 @@ function createHubQuotaBreaker() {
         const body = await errorJson(response);
         const error = body?.error ?? body;
         const details = Array.isArray(error?.details) ? error.details : [];
+        const msgText = [error?.message, error?.code, error?.status, error?.type, body?.message]
+          .filter(v => typeof v === "string" && v).join(" ");
         if (response.status === 409 && !(quotaCode(error?.status) || quotaCode(error?.reason) ||
-          quotaCode(error?.code) ||
-          (Array.isArray(error?.errors) && error.errors.some(e => quotaCode(e?.reason))) ||
+          quotaCode(error?.code) || quotaText(msgText) ||
+          (Array.isArray(error?.errors) && error.errors.some(e => quotaCode(e?.reason) || quotaText(e?.message))) ||
           details.some(d => rpcType(d, "QuotaFailure") || (rpcType(d, "ErrorInfo") && quotaCode(d.reason))))) return;
+        if ((response.status === 413 || response.status === 503) && !quotaText(msgText)) return;
         state.upstream = Math.max(state.upstream, deadline(response.headers, body, details, now));
         // Error-body parsing can complete after a newer successful response.
         // Keep explicit upstream deadlines, but never re-add stale strikes.
@@ -859,6 +873,179 @@ CLOAKING_JS = r'''/* hub-cloaking:v1 */
       return JSON.stringify(next);
     } catch (e) { return null; }
   }
+
+  try {
+    var GEMINI_SCHEMA_TYPES = { string: 1, number: 1, integer: 1, boolean: 1, object: 1, array: 1 };
+    var GEMINI_SCHEMA_FIELDS = {
+      type: 1, description: 1, enum: 1, items: 1, properties: 1, required: 1,
+      nullable: 1, minimum: 1, maximum: 1, pattern: 1, propertyOrdering: 1
+    };
+    function isSchemaObj(v) { return v !== null && typeof v === "object" && !Array.isArray(v); }
+    function sanitizeGeminiSchemaNode(node) {
+      if (!isSchemaObj(node)) return node;
+      var src = Object.assign({}, node);
+      if (src.const !== undefined && src.enum === undefined) src.enum = [src.const];
+      for (var ck = 0; ck < 3; ck += 1) {
+        var comboKey = ["allOf", "anyOf", "oneOf"][ck];
+        if (Array.isArray(src[comboKey])) {
+          var mergedProps = isSchemaObj(src.properties) ? Object.assign({}, src.properties) : null;
+          var mergedReq = Array.isArray(src.required) ? src.required.slice() : [];
+          var chosen = null;
+          for (var bi = 0; bi < src[comboKey].length; bi += 1) {
+            var rawBranch = src[comboKey][bi];
+            if (!isSchemaObj(rawBranch)) continue;
+            if (rawBranch.type === "null") { src.nullable = true; continue; }
+            var branch = sanitizeGeminiSchemaNode(rawBranch);
+            if (isSchemaObj(branch.properties)) {
+              mergedProps = mergedProps || {};
+              Object.assign(mergedProps, branch.properties);
+            }
+            if (Array.isArray(branch.required)) mergedReq = mergedReq.concat(branch.required);
+            if (!chosen) chosen = branch;
+          }
+          if (chosen) {
+            if (!src.type && chosen.type) src.type = chosen.type;
+            if (!src.description && chosen.description) src.description = chosen.description;
+            if (src.items === undefined && chosen.items !== undefined) src.items = chosen.items;
+            if (src.enum === undefined && chosen.enum !== undefined) src.enum = chosen.enum;
+          }
+          if (mergedProps) src.properties = mergedProps;
+          if (mergedReq.length > 0) src.required = mergedReq;
+        }
+      }
+      if (Array.isArray(src.type)) {
+        var nonNull = src.type.filter(function (t) { return t !== "null"; });
+        if (nonNull.length !== src.type.length) src.nullable = true;
+        src.type = nonNull[0] || "string";
+      }
+      var out = {};
+      var keys = Object.keys(src);
+      for (var i = 0; i < keys.length; i += 1) {
+        var k = keys[i];
+        if (!GEMINI_SCHEMA_FIELDS[k]) continue;
+        if (k === "properties" && isSchemaObj(src.properties)) {
+          var propsOut = {};
+          var pNames = Object.keys(src.properties);
+          for (var pi = 0; pi < pNames.length; pi += 1) {
+            var pName = pNames[pi];
+            if (isSchemaObj(src.properties[pName])) {
+              propsOut[pName] = sanitizeGeminiSchemaNode(src.properties[pName]);
+            }
+          }
+          out.properties = propsOut;
+        } else if (k === "items" && isSchemaObj(src.items)) {
+          out.items = sanitizeGeminiSchemaNode(src.items);
+        } else {
+          out[k] = src[k];
+        }
+      }
+      if (Array.isArray(out.enum)) {
+        out.enum = out.enum.map(function (v) { return String(v); });
+        if (!out.type) out.type = "string";
+      }
+      if (!out.type || !GEMINI_SCHEMA_TYPES[String(out.type).toLowerCase()]) {
+        if (isSchemaObj(out.properties)) out.type = "object";
+        else if (isSchemaObj(out.items)) out.type = "array";
+        else out.type = "string";
+      } else {
+        out.type = String(out.type).toLowerCase();
+      }
+      if (out.type === "object" && (!isSchemaObj(out.properties) || Object.keys(out.properties).length === 0)) {
+        var phName = typeof EMPTY_SCHEMA_PLACEHOLDER_NAME === "string" ? EMPTY_SCHEMA_PLACEHOLDER_NAME : "_placeholder";
+        var phDesc = typeof EMPTY_SCHEMA_PLACEHOLDER_DESCRIPTION === "string" ? EMPTY_SCHEMA_PLACEHOLDER_DESCRIPTION : "Placeholder property for empty object schema";
+        out.properties = {};
+        out.properties[phName] = { type: "boolean", description: phDesc };
+        out.required = [phName];
+      }
+      if (out.required !== undefined) {
+        if (!Array.isArray(out.required) || !isSchemaObj(out.properties)) {
+          delete out.required;
+        } else {
+          var seenReq = {};
+          var validReq = [];
+          for (var ri = 0; ri < out.required.length; ri += 1) {
+            var r = out.required[ri];
+            if (typeof r === "string" && Object.prototype.hasOwnProperty.call(out.properties, r) && !seenReq[r]) {
+              seenReq[r] = 1;
+              validReq.push(r);
+            }
+          }
+          if (validReq.length > 0) out.required = validReq;
+          else delete out.required;
+        }
+      }
+      if (out.propertyOrdering !== undefined) {
+        if (!Array.isArray(out.propertyOrdering) || !isSchemaObj(out.properties)) {
+          delete out.propertyOrdering;
+        } else {
+          out.propertyOrdering = out.propertyOrdering.filter(function (p) {
+            return typeof p === "string" && Object.prototype.hasOwnProperty.call(out.properties, p);
+          });
+          if (out.propertyOrdering.length === 0) delete out.propertyOrdering;
+        }
+      }
+      return out;
+    }
+    var _origCleanSchema = cleanJSONSchemaForAntigravity;
+    cleanJSONSchemaForAntigravity = function (schema) {
+      if (!isSchemaObj(schema)) return _origCleanSchema ? _origCleanSchema(schema) : schema;
+      return sanitizeGeminiSchemaNode(schema);
+    };
+  } catch (e) {}
+
+  try {
+    var TOTAL_TOKENS_RE = /^<total_tokens>[\s\S]*<\/total_tokens>$/;
+    var _origPrepareWire = prepareAgyWireRequest;
+    prepareAgyWireRequest = function (wire, request) {
+      var prepared = _origPrepareWire(wire, request);
+      try {
+        if (prepared && prepared.init && typeof prepared.init.body === "string") {
+          var body = JSON.parse(prepared.init.body);
+          var changed = false;
+          if (body && body.request && Array.isArray(body.request.contents)) {
+            for (var ci = 0; ci < body.request.contents.length; ci += 1) {
+              var turn = body.request.contents[ci];
+              if (!turn || turn.role !== "user" || !Array.isArray(turn.parts)) continue;
+              var filtered = turn.parts.filter(function (p) {
+                return !(p && typeof p.text === "string" && TOTAL_TOKENS_RE.test(p.text.trim()));
+              });
+              if (filtered.length !== turn.parts.length) {
+                turn.parts = filtered;
+                changed = true;
+              }
+              var hasResp = false;
+              for (var pi = 0; pi < turn.parts.length; pi += 1) {
+                if (turn.parts[pi] && turn.parts[pi].functionResponse) { hasResp = true; break; }
+              }
+              if (hasResp && turn.parts.length > 1 && turn.parts[0] && !turn.parts[0].functionResponse) {
+                var resps = [];
+                var others = [];
+                for (var pj = 0; pj < turn.parts.length; pj += 1) {
+                  if (turn.parts[pj] && turn.parts[pj].functionResponse) resps.push(turn.parts[pj]);
+                  else others.push(turn.parts[pj]);
+                }
+                turn.parts = resps.concat(others);
+                changed = true;
+              }
+            }
+          }
+          if (body && typeof body.model === "string" && /gemini-4/i.test(body.model) &&
+              body.request && body.request.generationConfig && typeof body.request.generationConfig === "object") {
+            var gc = body.request.generationConfig;
+            for (var sk = 0; sk < 3; sk += 1) {
+              var sKey = ["temperature", "topP", "topK"][sk];
+              if (Object.prototype.hasOwnProperty.call(gc, sKey)) {
+                delete gc[sKey];
+                changed = true;
+              }
+            }
+          }
+          if (changed) prepared.init.body = JSON.stringify(body);
+        }
+      } catch (e) {}
+      return prepared;
+    };
+  } catch (e) {}
 
   if (optIn) {
     try {

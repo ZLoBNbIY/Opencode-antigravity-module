@@ -297,6 +297,29 @@ assert.equal((await execute(a, p)).status, 200);
                 self.assertIsNotNone(edited)
                 self.run_js(script, edited[edited.index(patcher.QUOTA_BREAKER_MARKER):])
 
+    def test_provider_quota_wording_413_and_503_with_reset_hint(self):
+        self.run_js(r'''
+const breaker = createHubQuotaBreaker();
+const url = "https://cloudcode-pa.googleapis.com/v1internal:generateContent";
+const k413 = breaker.key({ email: "groq@test" }, null, { effectiveModel: "gemini-a" }, url);
+const k503 = breaker.key({ email: "gem@test" }, null, { effectiveModel: "gemini-b" }, url);
+const kPlain503 = breaker.key({ email: "plain@test" }, null, { effectiveModel: "gemini-c" }, url);
+const obs = (k, now, status, body) =>
+  breaker.observe(k, new Response(JSON.stringify(body), { status }), now);
+
+for (const t of [1000, 2000, 3000]) {
+  await obs(k413, t, 413, { error: { message: "tokens per minute (TPM): Limit 8000", code: "rate_limit_exceeded" } });
+  await obs(kPlain503, t, 503, { error: { message: "high traffic, please retry" } });
+}
+assert.equal(breaker.blocked(k413, 3500).status, 412);
+assert.equal(breaker.blocked(kPlain503, 3500), null);
+
+await obs(k503, 10_000, 503, { error: { message: "You exceeded your current quota (reset after 3m 42s)" } });
+const blocked503 = breaker.blocked(k503, 10_500);
+assert.equal(blocked503.status, 412);
+assert.equal(blocked503.headers.get("Retry-After"), "222");
+''')
+
 
 if __name__ == "__main__":
     unittest.main()

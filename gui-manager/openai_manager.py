@@ -3,6 +3,7 @@ OpenAI / ChatGPT Account and Quota Manager for AI HUB
 """
 
 import os
+import re
 import sys
 import json
 import math
@@ -1180,6 +1181,105 @@ def _openai_quota_exhausted(quota: dict) -> bool:
         or quota.get("allowed") is False
         or any(exhausted(window) for window in _quota_windows(quota))
     )
+
+
+_OPENAI_QUOTA_TEXT_RE = re.compile(
+    r"exceeded your current quota|quota exceeded|rate_limit_exceeded|"
+    r"tokens per minute|requests per minute|insufficient_quota|usage_limit_reached",
+    re.IGNORECASE,
+)
+_CODEX_UNICODE_ESCAPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\\[pP]\{")
+
+
+def is_openai_quota_error(status_code: int | None, body_text: str = "") -> bool:
+    """Classify HTTP status + upstream wording as a quota/rate-limit error."""
+    if status_code == 429:
+        return True
+    if not body_text:
+        return False
+    return bool(_OPENAI_QUOTA_TEXT_RE.search(body_text))
+
+
+def sanitize_codex_tool_schema(schema):
+    """Strip Codex-rejected JSON Schema keywords (`uniqueItems`, `\\p{...}` patterns).
+
+    Preserves `properties`, `$defs`, `definitions` map keys as well as `default` and
+    `enum` literal payloads. Returns a copy only when changes are needed.
+    """
+    if isinstance(schema, list):
+        changed = False
+        out = []
+        for item in schema:
+            cleaned = sanitize_codex_tool_schema(item)
+            if cleaned is not item:
+                changed = True
+            out.append(cleaned)
+        return out if changed else schema
+
+    if not isinstance(schema, dict):
+        return schema
+
+    changed = False
+    out = {}
+    for key, value in schema.items():
+        if key == "uniqueItems":
+            changed = True
+            continue
+        if key == "pattern" and isinstance(value, str) and _CODEX_UNICODE_ESCAPE_RE.search(value):
+            changed = True
+            continue
+        if key in ("default", "enum"):
+            out[key] = value
+            continue
+        if key in ("properties", "$defs", "definitions") and isinstance(value, dict):
+            map_changed = False
+            cleaned_map = {}
+            for prop_name, prop_schema in value.items():
+                cleaned_prop = sanitize_codex_tool_schema(prop_schema)
+                if cleaned_prop is not prop_schema:
+                    map_changed = True
+                cleaned_map[prop_name] = cleaned_prop
+            if map_changed:
+                changed = True
+                out[key] = cleaned_map
+            else:
+                out[key] = value
+            continue
+        cleaned_val = sanitize_codex_tool_schema(value)
+        if cleaned_val is not value:
+            changed = True
+        out[key] = cleaned_val
+    return out if changed else schema
+
+
+def sanitize_codex_tools_payload(payload: dict) -> dict:
+    """Normalize `tools` in a Codex Responses API JSON payload if needed."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("tools"), list):
+        return payload
+    changed = False
+    new_tools = []
+    for tool in payload["tools"]:
+        if not isinstance(tool, dict):
+            new_tools.append(tool)
+            continue
+        t = tool
+        if isinstance(t.get("parameters"), dict):
+            cleaned = sanitize_codex_tool_schema(t["parameters"])
+            if cleaned is not t["parameters"]:
+                t = {**t, "parameters": cleaned}
+                changed = True
+        elif isinstance(t.get("function"), dict) and isinstance(t["function"].get("parameters"), dict):
+            cleaned = sanitize_codex_tool_schema(t["function"]["parameters"])
+            if cleaned is not t["function"]["parameters"]:
+                t = {**t, "function": {**t["function"], "parameters": cleaned}}
+                changed = True
+        elif t.get("type") == "namespace" and isinstance(t.get("tools"), list):
+            nested = sanitize_codex_tools_payload({"tools": t["tools"]})
+            if nested["tools"] is not t["tools"]:
+                t = {**t, "tools": nested["tools"]}
+                changed = True
+        new_tools.append(t)
+    return {**payload, "tools": new_tools} if changed else payload
 
 
 def check_and_auto_rotate_openai(accounts: list[dict]) -> tuple[bool, str]:

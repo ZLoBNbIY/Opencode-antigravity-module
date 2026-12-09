@@ -206,6 +206,7 @@ function buildAgyCliHeaderPairs() {
 }
 function prepareAgyWireRequest(wire, request) { return wire.prepare(request); }
 function createRequestExecutor(deps) { return deps; }
+function cleanJSONSchemaForAntigravity(schema) { return schema; }
 '''
 
 
@@ -302,6 +303,69 @@ assert.equal(second.status, 429);
 assert.equal(sends, 3);
 assert.equal(logged.length, 0);
 ''', True)
+
+    def test_gemini_schema_sanitizer_and_wire_normalization(self):
+        self.run_js(r'''
+const assert = require('node:assert/strict');
+const schema = {
+  type: "object",
+  unknownKeyword: true,
+  properties: {
+    type: { type: "string" },
+    required: { type: "string" },
+    items: { type: "integer" },
+    properties: { type: "boolean" },
+    "x-option": { type: "string" },
+    nested: {
+      anyOf: [
+        { type: "null" },
+        { allOf: [
+          { properties: { first: { description: "Inferred" } }, required: ["first", "missing"] },
+          { properties: { second: { const: 42 } } }
+        ] }
+      ]
+    }
+  },
+  required: ["type", "required", "items", "properties", "x-option", "missing", "items"]
+};
+const cleaned = cleanJSONSchemaForAntigravity(schema);
+assert.deepEqual(Object.keys(cleaned.properties), ["type", "required", "items", "properties", "x-option", "nested"]);
+assert.equal(cleaned.unknownKeyword, undefined);
+assert.deepEqual(cleaned.required, ["type", "required", "items", "properties", "x-option"]);
+assert.equal(cleaned.properties.nested.nullable, true);
+assert.equal(cleaned.properties.nested.type, "object");
+assert.equal(cleaned.properties.nested.properties.first.type, "string");
+assert.deepEqual(cleaned.properties.nested.properties.second.enum, ["42"]);
+assert.deepEqual(cleaned.properties.nested.required, ["first"]);
+
+const gemini4Init = { body: JSON.stringify({
+  model: "gemini-4-hydrogen",
+  request: {
+    generationConfig: { temperature: 0.7, topP: 0.9, topK: 40, maxOutputTokens: 4096 },
+    contents: [{
+      role: "user",
+      parts: [
+        { text: "<total_tokens>1234</total_tokens>" },
+        { text: "follow up" },
+        { functionResponse: { name: "read", response: { ok: true } } }
+      ]
+    }]
+  }
+}) };
+const norm4 = prepareAgyWireRequest({ prepare: (v) => ({ init: v }) }, gemini4Init);
+const parsed4 = JSON.parse(norm4.init.body);
+assert.deepEqual(parsed4.request.generationConfig, { maxOutputTokens: 4096 });
+assert.equal(parsed4.request.contents[0].parts.length, 2);
+assert.ok(parsed4.request.contents[0].parts[0].functionResponse);
+assert.equal(parsed4.request.contents[0].parts[1].text, "follow up");
+
+const gemini3Init = { body: JSON.stringify({
+  model: "gemini-3-pro",
+  request: { generationConfig: { temperature: 0.5, topP: 0.95 }, contents: [] }
+}) };
+const norm3 = prepareAgyWireRequest({ prepare: (v) => ({ init: v }) }, gemini3Init);
+assert.equal(JSON.parse(norm3.init.body).request.generationConfig.temperature, 0.5);
+''', False)
 
 
 if __name__ == "__main__":
