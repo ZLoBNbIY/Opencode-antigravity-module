@@ -423,6 +423,30 @@ def _plan_prompt_fix(source: str) -> str | None:
     return source if active_call in source else source.replace(call_anchor, active_call, 1)
 
 
+def _plan_project_retry(source: str) -> str:
+    # Only patch the known bootstrap implementation. A fallback project must
+    # not enter the 30-minute success cache or refresh the retry deadline.
+    edits = (
+        ('provisionFailedKeys = /* @__PURE__ */ new Set();',
+         'provisionFailedKeys = /* @__PURE__ */ new Map();'),
+        ('const managedProjectId = payload.response?.cloudaicompanionProject?.id;',
+         'const managedProjectId = extractManagedProjectId(payload.response);'),
+        ('if (cacheKey && provisionFailedKeys.has(cacheKey)) {',
+         'if (cacheKey && provisionFailedKeys.get(cacheKey) > Date.now()) {'),
+        ('const persistManagedProject = async (managedProjectId, capturedTier) => {',
+         'provisionFailedKeys.delete(cacheKey);\n    const persistManagedProject = async (managedProjectId, capturedTier) => {'),
+        ('provisionFailedKeys.add(cacheKey);', 'provisionFailedKeys.set(cacheKey, Date.now() + 300000);'),
+        ('projectContextResultCache.set(nextKey, { result, cachedAt: Date.now() });',
+         'if (!provisionFailedKeys.has(cacheKey)) projectContextResultCache.set(nextKey, { result, cachedAt: Date.now() });'),
+    )
+    if 'function extractManagedProjectId(payload)' not in source or any(source.count(old) != 1 for old, _ in edits):
+        return source
+    eol = '\r\n' if '\r\n' in source else '\n'
+    for old, new in edits:
+        source = source.replace(old, new.replace('\n', eol))
+    return source
+
+
 def _prompt_is_patched(source: str) -> bool:
     return _plan_prompt_fix(source) == source
 
@@ -1596,6 +1620,7 @@ def patch_prompt_sanitizer(plugin_cache: Path | None = None) -> dict:
             if patched is None:
                 missing.append(str(path))
                 continue
+            patched = _plan_project_retry(patched)
             if patched == source:
                 already.append(str(path))
                 continue
@@ -2509,6 +2534,8 @@ def _verify_plugin_health(plugin_cache: Path | None) -> tuple[dict, list[dict]]:
             continue
         if not _prompt_is_patched(source):
             reasons.append(f"{path.name}: systemInstruction sanitizer missing")
+        if _plan_project_retry(source) != source:
+            reasons.append(f"{path.name}: Cloud Code project retry missing")
         breaker = _plan_quota_breaker(source)
         if breaker is None:
             quota["unsupported"].append(str(path))

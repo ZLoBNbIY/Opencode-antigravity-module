@@ -195,6 +195,28 @@ class OpenAiQuotaTests(unittest.TestCase):
         self.assertIn('Hello from ChatGPT', res['response_text'])
         self.assertIn('gpt-5.6-sol', res['message'])
 
+    @patch('openai_manager._get_http_opener')
+    def test_overload_after_queue_is_not_an_account_failure(self, opener):
+        import health_checker
+        stream = (b': keep-alive\n\n' * 260 + b'data: {"type":"keepalive"}\n\n'
+                  b'data: {"type":"error","error":{"code":"server_is_overloaded"}}\n\n')
+        opener.return_value.open.return_value = io.BytesIO(stream)
+        account = {'access': 'test', 'accountId': 'acc', 'expires': int(time.time() * 1000) + 3600000}
+        result = health_checker.test_openai_model_generation(account)
+        self.assertEqual(result['status'], 'overloaded')
+
+    def test_quota_refresh_preserves_auth_and_concurrent_locks(self):
+        for error, deadline in [('401 expired', 1), ('403 forbidden', 1), ('429', 2)]:
+            target = {'id': 'a', 'last_error': error, 'rateLimitedUntil': deadline}
+            before = dict(target, rateLimitedUntil=1)
+            with patch('openai_manager.load_openai_accounts', side_effect=[[before], [target]]), \
+                 patch('openai_manager.fetch_openai_usage', return_value={'status': 'ok', 'allowed': True}), \
+                 patch('openai_manager.save_openai_accounts', return_value=True), \
+                 patch('openai_manager.check_and_auto_rotate_openai', return_value=(False, '')):
+                loaded, _ = openai_manager.refresh_all_openai_accounts()
+            self.assertEqual(loaded[0]['last_error'], error)
+            self.assertEqual(loaded[0]['rateLimitedUntil'], deadline)
+
     def test_refresh_all_clears_stale_locks_when_usage_recovers(self):
         accounts = [{
             'id': 'acc_1',

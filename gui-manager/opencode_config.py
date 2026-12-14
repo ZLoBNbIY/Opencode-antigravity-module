@@ -182,6 +182,39 @@ def ensure_plugin_pin(version: str, config_path: Path | None = None) -> tuple[bo
         return False, f"Ошибка закрепления версии плагина: {exc}"
 
 
+def add_router_plans(config_path: Path | None = None) -> str:
+    """Add opt-in local 9router routes without changing the selected model."""
+    path = _resolve_config_path(config_path)
+    raw = path.read_bytes().decode('utf-8') if path.exists() else '{}\n'
+    data = _parse_config_text(raw)
+    providers = data.get('providers', {})
+    if not isinstance(providers, dict):
+        raise ValueError('Поле providers должно быть объектом')
+    if 'hub-9router' in providers:
+        return 'Провайдер hub-9router уже существует. Настройки сохранены без изменений.'
+    catalog = {
+        'gaip': ('gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon',
+                 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'),
+        'cgt': ('gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-5.6-sol'),
+        'cx': ('gpt-6.3-astra', 'gpt-6.3-astra[1m]'),
+    }
+    provider = {
+        'package': '@opencode/ai/providers/openai-compatible',
+        'env': ['NINEROUTER_API_KEY'],
+        'settings': {'baseURL': 'http://127.0.0.1:20128/v1'},
+        'models': {f'{route}-{model.replace("[1m]", "-1m")}': {'modelID': f'{route}/{model}'}
+                   for route, models in catalog.items() for model in models},
+    }
+    content = jsonc_config.set_property(raw.replace('\r\n', '\n'), ('providers', 'hub-9router'), provider)
+    if _get(_parse_config_text(content), ('providers', 'hub-9router')) != provider:
+        raise ValueError('Не удалось проверить настройки 9router')
+    if '\r\n' in raw:
+        content = content.replace('\n', '\r\n')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_bytes(path, content.encode('utf-8'), private_parent=False)
+    return 'Маршруты добавлены. В OpenCode откройте /models → hub-9router.'
+
+
 def ensure_session_title_config(config_path: Path | None = None) -> tuple[bool, str]:
     """Set the session title model, returning (modified, status message)."""
     try:

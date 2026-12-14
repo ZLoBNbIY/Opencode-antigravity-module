@@ -844,6 +844,12 @@
           </div>
         </div>
 
+        <h2 class="settings-section-heading">Google AI Ultra и ChatGPT</h2>
+        <p class="help-text">В OpenCode выполните <code>/connect</code> → Google AI Ultra plan → Sign in with Google (AI Ultra) или OpenAI → Sign in with ChatGPT. Выберите модель через <code>/models</code>.</p>
+        <p class="help-text">Для локального 9router (127.0.0.1:20128) подключите подписки в его Dashboard и задайте NINEROUTER_API_KEY для OpenCode. Кнопка добавит Google AI Ultra (gaip), ChatGPT Plan (cgt) и Codex (cx) в конфигурацию OpenCode.</p>
+        <button type="button" class="opencode-action-btn" onclick="addRouterPlans(this)">Добавить модели локального 9router</button>
+        <p class="help-text" id="router-plans-status" role="status"></p>
+
         <!-- Storage & System Cleanup Center -->
         <h2 class="settings-section-heading">📦 Хранение данных и очистка системы</h2>
         <p class="help-text">Все данные приложения изолированы в единой папке. Управление занятым местом и полное удаление без оставления следов.</p>

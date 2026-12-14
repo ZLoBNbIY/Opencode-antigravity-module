@@ -1590,7 +1590,7 @@ function renderOpenAiTab() {
   const refreshButton = document.getElementById('btn-openai-refresh');
   refreshButton.disabled = !!appState.openaiRefreshing;
   refreshButton.textContent = appState.openaiRefreshing ? 'Обновление…' : 'Обновить лимиты';
-  document.getElementById('openai-refresh-status').textContent = appState.openaiError || appState.openaiNotice || (appState.openaiRefreshing ? 'Запрашиваем лимиты ChatGPT в фоне…' : 'Лимиты обновляются каждые 5 минут.');
+  document.getElementById('openai-refresh-status').textContent = appState.openaiError || appState.openaiNotice || (appState.openaiRefreshing ? 'Запрашиваем лимиты ChatGPT в фоне…' : 'Лимиты обновляются каждые 3 минуты.');
 
   if (accs.length === 0) {
     renderList(container, [], `
@@ -2568,6 +2568,19 @@ async function restartHub() {
       btn.textContent = originalText;
     }
     showToast(`Ошибка перезапуска Hub: ${e?.message || e}`);
+  }
+}
+
+async function addRouterPlans(button) {
+  if (!window.pywebview?.api) return;
+  button.disabled = true;
+  const status = document.getElementById('router-plans-status');
+  try {
+    status.textContent = await window.pywebview.api.add_router_plans();
+  } catch (e) {
+    status.textContent = `Ошибка настройки 9router: ${e?.message || e}`;
+  } finally {
+    button.disabled = false;
   }
 }
 

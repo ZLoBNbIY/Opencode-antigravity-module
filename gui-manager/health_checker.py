@@ -380,7 +380,8 @@ def test_openai_model_generation(
             elapsed_ms = round((time.perf_counter() - t0) * 1000)
             collected_text = []
             completed = False
-            for _ in range(500):
+            deadline = time.monotonic() + min(timeout, 240)
+            while time.monotonic() < deadline:
                 line = resp.readline(_MAX_ERROR_BYTES)
                 if not line:
                     break
@@ -406,8 +407,11 @@ def test_openai_model_generation(
                             break
                         elif c_type in ("error", "response.failed", "response.incomplete"):
                             response = chunk.get("response")
-                            error = response.get("error") if isinstance(response, dict) else chunk
+                            error = (response.get("error") if isinstance(response, dict) else None) or chunk.get("error") or chunk
                             status = _openai_generation_error_status(error)
+                            if status == 'overloaded':
+                                return {'ok': False, 'status': status, 'message': 'Codex перегружен, повторите запрос позже',
+                                        'latency_ms': round((time.perf_counter() - t0) * 1000), 'model': model}
                             return {"ok": False, "status": status, "message": f"OpenAI не завершил генерацию {model}",
                                     "latency_ms": elapsed_ms, "model": model}
                     except Exception:
@@ -478,6 +482,8 @@ def test_openai_model_generation(
 def _openai_generation_error_status(error):
     if isinstance(error, dict):
         code = error.get("code")
+        if code == 'server_is_overloaded':
+            return 'overloaded'
         if code in ("unsupported_country_region_territory", "region_not_supported"):
             return "geo_blocked"
         if code in ("rate_limit_exceeded", "usage_limit_reached", "insufficient_quota"):

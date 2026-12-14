@@ -1330,6 +1330,26 @@ def check_and_auto_rotate_openai(accounts: list[dict]) -> tuple[bool, str]:
     return True, f"Лимит {active_acc.get('email')} исчерпан. Автоматически переключен на {next_acc.get('email')} на лету (без перезапуска)."
 
 
+_LOCK_FIELDS = ('rateLimitedUntil', 'rate_limited_until', 'locked_until', 'last_error', 'error', 'disabled_reason')
+
+
+def _recover_quota_lock(target, before, quota):
+    if not isinstance(quota, dict) or quota.get('status') != 'ok' or _openai_quota_exhausted(quota):
+        return
+    if quota.get('limit_reached') is not False and quota.get('allowed') is not True:
+        return
+    if any(target.get(key) != before.get(key) for key in _LOCK_FIELDS):
+        return  # A newer failure arrived during the request.
+    reasons = [str(target[key]) for key in ('last_error', 'error', 'disabled_reason') if target.get(key)]
+    if any(re.search(r'\b40[13]\b', reason) or not (
+            re.search(r'\b429\b|rate[_ -]?limit', reason, re.I) or is_openai_quota_error(None, reason)
+    ) for reason in reasons):
+        return
+    if reasons or target.get('rateLimitedUntil') or target.get('rate_limited_until'):
+        for key in _LOCK_FIELDS:
+            target.pop(key, None)
+
+
 def refresh_all_openai_accounts() -> tuple[list[dict], str | None]:
     snapshot = [dict(acc) for acc in load_openai_accounts()]
     originals = [
@@ -1352,23 +1372,7 @@ def refresh_all_openai_accounts() -> tuple[list[dict], str | None]:
                 continue
             target["quota"] = acc.get("quota")
             target["last_used"] = acc.get("last_used")
-            quota_info = target.get("quota")
-            if (
-                isinstance(quota_info, dict)
-                and quota_info.get("status") == "ok"
-                and not _openai_quota_exhausted(quota_info)
-                and quota_info.get("allowed") is not False
-                and quota_info.get("limit_reached") is not True
-            ):
-                for stale_key in (
-                    "rateLimitedUntil",
-                    "rate_limited_until",
-                    "locked_until",
-                    "last_error",
-                    "error",
-                    "disabled_reason",
-                ):
-                    target.pop(stale_key, None)
+            _recover_quota_lock(target, acc, target['quota'])
             token_changed = (
                 acc.get("refresh") != orig_refresh
                 or acc.get("access") != orig_access

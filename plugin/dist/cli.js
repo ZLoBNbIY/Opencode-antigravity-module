@@ -19023,7 +19023,7 @@ var log3 = createLogger("project");
 var PROJECT_CONTEXT_CACHE_TTL_MS = 30 * 60 * 1e3;
 var projectContextResultCache = /* @__PURE__ */ new Map();
 var projectContextPendingCache = /* @__PURE__ */ new Map();
-var provisionFailedKeys = /* @__PURE__ */ new Set();
+var provisionFailedKeys = /* @__PURE__ */ new Map();
 function buildBootstrapRequestBody(extra = {}) {
   return {
     ...extra,
@@ -19132,7 +19132,7 @@ async function onboardManagedProject(accessToken, tierId, projectId, attempts = 
           break;
         }
         const payload = await response.json();
-        const managedProjectId = payload.response?.cloudaicompanionProject?.id;
+        const managedProjectId = extractManagedProjectId(payload.response);
         if (payload.done && managedProjectId) {
           return managedProjectId;
         }
@@ -19176,10 +19176,11 @@ async function ensureProjectContext(auth) {
       return { auth, effectiveProjectId: parts.managedProjectId };
     }
     const fallbackProjectId = ANTIGRAVITY_DEFAULT_PROJECT_ID;
-    if (cacheKey && provisionFailedKeys.has(cacheKey)) {
+    if (cacheKey && provisionFailedKeys.get(cacheKey) > Date.now()) {
       const effectiveProjectId = parts.projectId || fallbackProjectId;
       return { auth, effectiveProjectId };
     }
+    provisionFailedKeys.delete(cacheKey);
     const persistManagedProject = async (managedProjectId, capturedTier) => {
       const updatedAuth = {
         ...auth,
@@ -19223,7 +19224,7 @@ async function ensureProjectContext(auth) {
       hasProjectId: !!parts.projectId
     });
     if (cacheKey) {
-      provisionFailedKeys.add(cacheKey);
+      provisionFailedKeys.set(cacheKey, Date.now() + 300000);
     }
     if (parts.projectId) {
       return {
@@ -19244,7 +19245,7 @@ async function ensureProjectContext(auth) {
   const promise = resolveContext().then((result) => {
     const nextKey = getCacheKey(result.auth) ?? cacheKey;
     projectContextPendingCache.delete(cacheKey);
-    projectContextResultCache.set(nextKey, { result, cachedAt: Date.now() });
+    if (!provisionFailedKeys.has(cacheKey)) projectContextResultCache.set(nextKey, { result, cachedAt: Date.now() });
     if (nextKey !== cacheKey) {
       projectContextResultCache.delete(cacheKey);
     }
