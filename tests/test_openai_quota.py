@@ -217,6 +217,17 @@ class OpenAiQuotaTests(unittest.TestCase):
             self.assertEqual(loaded[0]['last_error'], error)
             self.assertEqual(loaded[0]['rateLimitedUntil'], deadline)
 
+    @patch('openai_manager._get_http_opener')
+    def test_queued_codex_overload_is_not_a_quota_or_empty_success(self, opener):
+        import health_checker
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.readline.side_effect = [b': keepalive', b'data: {"type":"response.metadata"}',
+            b'data: {"type":"error","error":{"code":"server_is_overloaded"}}', b'']
+        result = health_checker.test_openai_model_generation({'access': 'fixture', 'expires': 9999999999999})
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['status'], 'overloaded')
+        self.assertEqual(health_checker._openai_generation_error_status('You exceeded your current quota'), 'rate_limited')
+
     def test_refresh_all_clears_stale_locks_when_usage_recovers(self):
         accounts = [{
             'id': 'acc_1',

@@ -23856,7 +23856,7 @@ async function loadManagedProject(accessToken, _projectId) {
   return null;
 }
 async function onboardManagedProject(accessToken, tierId, projectId, attempts = 10, delayMs = 5e3) {
-  const requestBody = { tierId };
+  const requestBody = buildBootstrapRequestBody({ tier_id: tierId });
   const onboardEndpoints = Array.from(/* @__PURE__ */ new Set([
     ANTIGRAVITY_ENDPOINT_PROD,
     ...ANTIGRAVITY_LOAD_ENDPOINTS,
@@ -23879,7 +23879,7 @@ async function onboardManagedProject(accessToken, tierId, projectId, attempts = 
           break;
         }
         const payload = await response.json();
-        const managedProjectId = extractManagedProjectId(payload.response);
+        const managedProjectId = extractManagedProjectId(payload.response)?.trim();
         if (payload.done && managedProjectId) {
           return managedProjectId;
         }

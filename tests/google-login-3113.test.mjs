@@ -4,7 +4,24 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildQuotaAccounts, formatQuotaResult, openBrowserSafe } from '../plugin/dist/google-login-3113.mjs';
+import { buildQuotaAccounts, formatQuotaResult, openBrowserSafe, provisionProject } from '../plugin/dist/google-login-3113.mjs';
+
+test('provision only missing managed projects and keep OAuth usable on temporary failure', async () => {
+  const result = {access: 'fixture', refresh: 'token'};
+  const cli = {
+    parseRefreshParts: refreshToken => ({refreshToken}),
+    formatRefreshParts: parts => `${parts.refreshToken}|${parts.managedProjectId}`,
+    loadManagedProject: async () => ({allowedTiers: ['default']}),
+    extractManagedProjectId: info => info.id,
+    getDefaultTierId: tiers => tiers[0],
+    onboardManagedProject: async (_, tier) => tier + '-project',
+  };
+  assert.equal((await provisionProject(cli, result)).refresh, 'token|default-project');
+  cli.onboardManagedProject = async () => { throw Error('unavailable'); };
+  assert.equal(await provisionProject(cli, result), result);
+  cli.loadManagedProject = async () => ({id: 'existing'});
+  assert.equal((await provisionProject(cli, result)).refresh, 'token|existing');
+});
 
 const loginRunner = fileURLToPath(new URL('../plugin/dist/google-login-3113.mjs', import.meta.url));
 const cli300Path = fileURLToPath(new URL('../plugin/dist/cli.js', import.meta.url));

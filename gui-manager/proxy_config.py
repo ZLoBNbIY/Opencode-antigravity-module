@@ -71,6 +71,42 @@ def native_route_revision(endpoint):
     return hashlib.sha256(endpoint.encode("utf-8")).hexdigest()[:24]
 
 
+_CODEX_REQUEST = r'''
+function cleanSchema(schema) {
+  if (!schema || typeof schema !== "object") return;
+  delete schema.uniqueItems;
+  if (typeof schema.pattern === "string" && /\\[pP]\{|\(\?<?[=!]/.test(schema.pattern)) delete schema.pattern;
+  for (const key of ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"])
+    for (const child of Object.values(schema[key] || {})) cleanSchema(child);
+  for (const key of ["items", "additionalProperties", "contains", "not", "if", "then", "else", "propertyNames",
+                     "oneOf", "anyOf", "allOf", "prefixItems", "unevaluatedProperties"]) {
+    const value = schema[key];
+    if (Array.isArray(value)) value.forEach(cleanSchema);
+    else cleanSchema(value);
+  }
+}
+async function codexRequest(request) {
+  if (request.method !== "POST" || !request.headers.get("content-type")?.includes("application/json")) return request;
+  const body = await request.clone().json().catch(() => null);
+  if (!body || typeof body !== "object") return request;
+  if (body.model === "gpt-6.3-astra[1m]") body.model = "gpt-6.3-astra";
+  if (body.model !== "gpt-6.3-astra" && !Array.isArray(body.tools)) return request;
+  function cleanTools(tools) {
+    if (!Array.isArray(tools)) return;
+    for (const tool of tools) {
+      cleanSchema(tool?.parameters ?? tool?.function?.parameters);
+      cleanTools(tool?.tools);
+    }
+  }
+  cleanTools(body.tools);
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  if (body.model === "gpt-6.3-astra") headers.set("version", "0.177.1");
+  return new Request(request, {headers, body: JSON.stringify(body)});
+}
+'''
+
+
 def native_route_plugin(config_path: Path, config=None, deepseek_provider_id=None, *, owner_path=None) -> bytes:
     routes = [[key, *route, native_route_revision(route[1])]
               for key, route in native_routes(config or {}, deepseek_provider_id).items()]
@@ -79,6 +115,7 @@ def native_route_plugin(config_path: Path, config=None, deepseek_provider_id=Non
 const configPath = {json.dumps(str(config_path))};
 const ownerPath = {json.dumps(str(owner_path) if owner_path is not None else None)};
 const routes = {json.dumps(routes)};
+{_CODEX_REQUEST}
 async function hubConfig() {{
   try {{
     if (ownerPath) await access(ownerPath);
@@ -112,7 +149,10 @@ export default {{
         }});
         if (!match) return;
         const config = await hubConfig();
-        if (!config || config.provider_routes?.[match[1]] === "direct") return;
+        if (!config) return;
+        if (match[0] === "openai-chatgpt" && url.pathname === "/backend-api/codex/responses")
+          event.request = await codexRequest(event.request);
+        if (config.provider_routes?.[match[1]] === "direct") return;
         event.request = new Request(
           "{ROUTE_PROXY}/r/" + match[0] + "/" + match[4] + url.pathname + url.search, event.request);
       }}, {{ providerID: provider }}));

@@ -43,8 +43,6 @@ Hub. Установщик Hub не включает OpenCode; флажок **С�
 
 В OpenCode 2.x выполните `/connect` и выберите **Google AI Ultra plan → Sign in with Google (AI Ultra)** или **OpenAI → Sign in with ChatGPT**. Затем выберите модель через `/models`. Для Ultra действует общая месячная квота Gemini. Условия обработки запросов описаны в [документации OpenCode](https://opencode.ai/docs/providers/).
 
-Для работы через [9router](https://github.com/decolua/9router) v0.6.2 запустите его отдельно на `127.0.0.1:20128`, подключите нужные аккаунты в Dashboard и задайте переменную `NINEROUTER_API_KEY` с ключом локального маршрутизатора для процесса OpenCode. В Hub откройте **Настройки → OpenCode и система → Добавить модели локального 9router**. В `/models` найдите `hub-9router` и выберите модель с префиксом `gaip` (Ultra), `cgt` (ChatGPT Plan) или `cx` (Codex). Список статический, доступность зависит от подписки. Авторизация этих маршрутов, просмотр квоты Ultra и переключение при перегрузке Codex выполняются в 9router. Чтобы убрать маршруты, удалите `providers.hub-9router` из `opencode.json(c)`.
-
 ## Провайдеры
 
 | Провайдер | Что доступно |

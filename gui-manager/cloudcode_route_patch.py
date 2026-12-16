@@ -429,8 +429,6 @@ def _plan_project_retry(source: str) -> str:
     edits = (
         ('provisionFailedKeys = /* @__PURE__ */ new Set();',
          'provisionFailedKeys = /* @__PURE__ */ new Map();'),
-        ('const managedProjectId = payload.response?.cloudaicompanionProject?.id;',
-         'const managedProjectId = extractManagedProjectId(payload.response);'),
         ('if (cacheKey && provisionFailedKeys.has(cacheKey)) {',
          'if (cacheKey && provisionFailedKeys.get(cacheKey) > Date.now()) {'),
         ('const persistManagedProject = async (managedProjectId, capturedTier) => {',
@@ -444,7 +442,7 @@ def _plan_project_retry(source: str) -> str:
     eol = '\r\n' if '\r\n' in source else '\n'
     for old, new in edits:
         source = source.replace(old, new.replace('\n', eol))
-    return source
+    return _update_onboarding(source)
 
 
 def _prompt_is_patched(source: str) -> bool:
@@ -2264,6 +2262,23 @@ def _identity_replacements(eol: str) -> list[tuple[str, str, str, bool]]:
     ]
 
 
+def _update_onboarding(source: str) -> str:
+    start = source.find('async function onboardManagedProject(')
+    end = source.find('async function ensureProjectContext(', start)
+    if start < 0 or end < 0 or 'function buildBootstrapRequestBody(' not in source or 'function extractManagedProjectId(' not in source:
+        return source
+    block = source[start:end]
+    if '/v1internal:onboardUser' not in block:
+        return source
+    block = block.replace('const requestBody = { tierId };',
+                          'const requestBody = buildBootstrapRequestBody({ tier_id: tierId });')
+    block = block.replace('const managedProjectId = payload.response?.cloudaicompanionProject?.id;',
+                          'const managedProjectId = extractManagedProjectId(payload.response)?.trim();')
+    block = block.replace('const managedProjectId = extractManagedProjectId(payload.response);',
+                          'const managedProjectId = extractManagedProjectId(payload.response)?.trim();')
+    return source[:start] + block + source[end:]
+
+
 def patch_antigravity_identity(plugin_cache: Path | None = None) -> dict:
     """Make plugin bodies and headers match the installed Antigravity app.
 
@@ -2287,9 +2302,9 @@ def patch_antigravity_identity(plugin_cache: Path | None = None) -> dict:
         try:
             source = _read_text_exact(path)
             if _is_v2_profile(source):
-                already.append(str(path))
-                continue
-            patched, failed = _plan_identity_fix(source)
+                patched, failed = _update_onboarding(source), []
+            else:
+                patched, failed = _plan_identity_fix(source)
             if failed:
                 missing.append(f"{path}: {', '.join(failed)}")
                 continue
@@ -2326,7 +2341,7 @@ def _plan_identity_fix(source: str) -> tuple[str | None, list[str]]:
     eol = "\r\n" if "\r\n" in source else "\n"
     if source.count(IDENTITY_FIX_MARKER) > 1:
         return None, ["identity-marker"]
-    updated = source
+    updated = _update_onboarding(source)
     failed: list[str] = []
     for name, pattern, replacement, is_regex in _identity_replacements(eol):
         if name == "ga-model-package-google" and "function toGaModelInfo(" not in updated:
@@ -2369,7 +2384,7 @@ def _full_fix_is_patched(source: str) -> bool:
     """Accept either the legacy 3.0.x profile or the new 3.1.x profile."""
     if _is_v2_profile(source):
         return (_gemini4_v2_is_patched(source) and _route_edits_v2(source) == []
-                and _prompt_is_patched(source))
+                and _prompt_is_patched(source) and _update_onboarding(source) == source)
     return GEMINI4_FIX_MARKER in source and _identity_is_patched(source) and _route_edits(source) == []
 
 
@@ -2384,7 +2399,7 @@ def get_identity_fix_status(plugin_cache: Path | None = None) -> dict:
             source = _read_text_exact(path)
         except (OSError, UnicodeError):
             continue
-        if _is_v2_profile(source) or _identity_is_patched(source):
+        if (_update_onboarding(source) == source if _is_v2_profile(source) else _identity_is_patched(source)):
             # Plugin 3.1.x implements request identity natively.
             patched += 1
     pending = len(candidates) - patched
@@ -2551,6 +2566,8 @@ def _verify_plugin_health(plugin_cache: Path | None) -> tuple[dict, list[dict]]:
         else:
             cloaking["active"] += 1
         if _is_v2_profile(source):
+            if _update_onboarding(source) != source:
+                reasons.append(f"{path.name}: Google project onboarding patch missing")
             if not _gemini4_v2_is_patched(source):
                 reasons.append(f"{path.name}: Gemini 4 dynamic wire map missing")
             if _route_edits_v2(source) != []:

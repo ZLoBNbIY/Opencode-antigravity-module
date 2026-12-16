@@ -189,6 +189,17 @@ for (const url of ["https://auth.openai.com/oauth/token", "https://opencode.ai/z
 }
 await writeFile(new URL("./hub.json", import.meta.url), '{"provider_routes":{"openai":"direct"}}');
 assert.equal((await run(codex)).url, codex);
+const event = {request: new Request(codex, {method: 'POST', headers: {'content-type': 'application/json'},
+  body: JSON.stringify({model: 'gpt-6.3-astra[1m]', tools: [{parameters: {properties: {
+    uniqueItems: {pattern: '^ok$'}, arr: {uniqueItems:true, items:{pattern:'(?<=a)b'}},
+    val: {anyOf:[{pattern:'(?!x)'}, {pattern:'\\p{Letter}'}]}
+  }}}]})})};
+await handlers.get('openai')(event);
+const payload = await event.request.json();
+assert.equal(payload.model, 'gpt-6.3-astra');
+assert.deepEqual(payload.tools[0].parameters.properties,
+  {uniqueItems:{pattern:'^ok$'}, arr:{items:{}}, val:{anyOf:[{},{}]}});
+assert.equal(event.request.headers.get('version'), '0.177.1');
 await cleanup();
 assert.equal(handlers.size, 0);
 ''', encoding="utf-8")

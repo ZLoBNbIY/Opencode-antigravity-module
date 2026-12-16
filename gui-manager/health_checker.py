@@ -351,11 +351,11 @@ def test_openai_model_generation(
             "message": f"Не удалось подготовить маршрут OpenAI: {type(exc).__name__}",
             "latency_ms": 0,
         }
-    url = "https://chatgpt.com/backend-api/codex/responses?client_version=0.1.0"
+    url = "https://chatgpt.com/backend-api/codex/responses?client_version=0.177.1"
     body = {
         "model": model,
         "input": [{"role": "user", "content": prompt}],
-        "max_output_tokens": 16,
+        "instructions": "Reply briefly.",
         "store": False,
         "stream": True,
     }
@@ -363,6 +363,7 @@ def test_openai_model_generation(
         "Authorization": f"Bearer {access_token}",
         "chatgpt-account-id": account_id,
         "originator": "opencode",
+        "version": "0.177.1",
         "Content-Type": "application/json",
         "Accept": "text/event-stream",
         "User-Agent": openai_manager.OPENAI_BROWSER_UA,
@@ -380,8 +381,9 @@ def test_openai_model_generation(
             elapsed_ms = round((time.perf_counter() - t0) * 1000)
             collected_text = []
             completed = False
-            deadline = time.monotonic() + min(timeout, 240)
-            while time.monotonic() < deadline:
+            while True:
+                if time.perf_counter() - t0 >= min(timeout, 240):
+                    raise TimeoutError
                 line = resp.readline(_MAX_ERROR_BYTES)
                 if not line:
                     break
@@ -409,10 +411,9 @@ def test_openai_model_generation(
                             response = chunk.get("response")
                             error = (response.get("error") if isinstance(response, dict) else None) or chunk.get("error") or chunk
                             status = _openai_generation_error_status(error)
-                            if status == 'overloaded':
-                                return {'ok': False, 'status': status, 'message': 'Codex перегружен, повторите запрос позже',
-                                        'latency_ms': round((time.perf_counter() - t0) * 1000), 'model': model}
-                            return {"ok": False, "status": status, "message": f"OpenAI не завершил генерацию {model}",
+                            message = {"overloaded": "Сервер Codex перегружен. Повторите позже.",
+                                       "rate_limited": "Исчерпан лимит запросов модели."}.get(status)
+                            return {"ok": False, "status": status, "message": message or f"OpenAI не завершил генерацию {model}",
                                     "latency_ms": elapsed_ms, "model": model}
                     except Exception:
                         pass
@@ -448,13 +449,15 @@ def test_openai_model_generation(
                 "message": f"Сессия OpenAI истекла (401), требуется повторный вход ({elapsed_ms} мс)",
                 "latency_ms": elapsed_ms,
             }
-        elif e.code == 429:
+        elif e.code == 429 or _openai_generation_error_status(error) == "rate_limited":
             return {
                 "ok": False,
                 "status": "rate_limited",
-                "message": f"Квота модели {model} исчерпана (429 Rate Limit, {elapsed_ms} мс)",
+                "message": f"Квота модели {model} исчерпана (HTTP {e.code}, {elapsed_ms} мс)",
                 "latency_ms": elapsed_ms,
             }
+        elif e.code == 503 or _openai_generation_error_status(error) == "overloaded":
+            return {"ok": False, "status": "overloaded", "message": "Сервер Codex временно недоступен.", "latency_ms": elapsed_ms}
         elif e.code in (400, 403) and _openai_generation_error_status(error) == "geo_blocked":
             return {
                 "ok": False,
@@ -469,6 +472,9 @@ def test_openai_model_generation(
                 "message": f"Ошибка OpenAI {e.code} ({elapsed_ms} мс)",
                 "latency_ms": elapsed_ms,
             }
+    except TimeoutError:
+        return {"ok": False, "status": "timeout", "message": "Истекло время ожидания ответа Codex.",
+                "latency_ms": round((time.perf_counter() - t0) * 1000)}
     except Exception:
         elapsed_ms = round((time.perf_counter() - t0) * 1000)
         return {
@@ -480,6 +486,11 @@ def test_openai_model_generation(
 
 
 def _openai_generation_error_status(error):
+    text = str(error).lower()
+    if any(term in text for term in ("exceeded your current quota", "quota exceeded", "rate limit reached", "tokens per minute")):
+        return "rate_limited"
+    if "overloaded" in text or "service_unavailable_error" in text:
+        return "overloaded"
     if isinstance(error, dict):
         code = error.get("code")
         if code == 'server_is_overloaded':

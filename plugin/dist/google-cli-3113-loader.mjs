@@ -31,6 +31,10 @@ export async function load(url, context, nextLoad) {
   if (createHash("sha256").update(bytes).digest("hex") !== CLI_SHA256)
     throw new Error("Unsupported Google CLI digest");
   let source = bytes.toString("utf8");
+  source = replaceOnce(source, "const requestBody = { tierId };",
+    "const requestBody = buildBootstrapRequestBody({ tier_id: tierId });");
+  source = replaceOnce(source, "const managedProjectId = payload.response?.cloudaicompanionProject?.id;",
+    "const managedProjectId = extractManagedProjectId(payload.response)?.trim();");
   source = replaceOnce(source,
     "async function refreshAntigravityToken(refreshToken) {",
     "async function refreshAntigravityToken(refreshToken, fetchImpl) {");
@@ -59,7 +63,8 @@ export {
   createAccountRepositoryFactory, readOpenCodeAuthority, refreshAntigravityToken,
   parseOAuthErrorPayload, startRuntimeProcessHeartbeat, removeProcessHeartbeat,
   getStoragePath, accountFileForVault, assertLocalOpenCodeLogin,
-  prepareCliLoginStore, commitLogins, parseRefreshParts,
+  prepareCliLoginStore, commitLogins, parseRefreshParts, formatRefreshParts,
+  loadManagedProject, extractManagedProjectId, getDefaultTierId, onboardManagedProject,
   authorizeAntigravity, exchangeAntigravity, startOAuthListener, openBrowserDefault,
   checkAccountsQuotaStandalone, quotaSummary, refreshAccessToken, buildAuthFromAccount
 };

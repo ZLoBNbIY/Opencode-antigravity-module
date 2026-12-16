@@ -2758,12 +2758,6 @@ class HubApi:
                 hub_logging.failed("Start OpenCode", exc)
         return False
 
-    def add_router_plans(self) -> str:
-        try:
-            return opencode_config.add_router_plans()
-        except (OSError, ValueError) as exc:
-            return f'Ошибка настройки 9router: {exc}'
-
     def fix_session_title(self) -> str:
         try:
             _, msg = opencode_config.ensure_session_title_config()

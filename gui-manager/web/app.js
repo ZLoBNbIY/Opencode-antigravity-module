@@ -2571,19 +2571,6 @@ async function restartHub() {
   }
 }
 
-async function addRouterPlans(button) {
-  if (!window.pywebview?.api) return;
-  button.disabled = true;
-  const status = document.getElementById('router-plans-status');
-  try {
-    status.textContent = await window.pywebview.api.add_router_plans();
-  } catch (e) {
-    status.textContent = `Ошибка настройки 9router: ${e?.message || e}`;
-  } finally {
-    button.disabled = false;
-  }
-}
-
 async function fixSessionTitle() {
   if (!window.pywebview?.api) return;
   showToast("Проверка подписи сессий opencode/big-pickle...");

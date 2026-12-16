@@ -65,6 +65,19 @@ function buildCredentialMetadata(existingMeta, result, parts, now) {
   };
 }
 
+export async function provisionProject(cli, result) {
+  const parts = cli.parseRefreshParts(result.refresh);
+  if (!result.access || !parts.refreshToken || parts.managedProjectId || parts.projectId) return result;
+  try {
+    const info = await cli.loadManagedProject(result.access);
+    if (!info) return result;
+    const project = cli.extractManagedProjectId(info)?.trim() ||
+      await cli.onboardManagedProject(result.access, cli.getDefaultTierId(info.allowedTiers) || "legacy-tier", undefined, 3, 1500);
+    if (project) return { ...result, refresh: cli.formatRefreshParts({ ...parts, managedProjectId: project }) };
+  } catch { /* Leave a valid login available for a later project retry. */ }
+  return result;
+}
+
 async function runLogin(cli) {
   const legacyPath = resolve(cli.getStoragePath());
   const quiet = { debug() {}, info() {}, warn() {}, error() {} };
@@ -98,6 +111,7 @@ async function runLogin(cli) {
         startListener: () => cli.startOAuthListener({ timeoutMs: 120_000 }),
         openBrowser: openBrowserSafe,
         upsert: async (oauthResult) => {
+          oauthResult = await provisionProject(cli, oauthResult);
           const read = await repository.read();
           const parts = cli.parseRefreshParts(oauthResult.refresh);
           if (!parts.refreshToken) {

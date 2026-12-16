@@ -1,31 +1,14 @@
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'gui-manager'))
 import cloudcode_route_patch
-import opencode_config
 
 
 class PlanRouteTests(unittest.TestCase):
-    def test_router_preserves_custom_jsonc_and_selection(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'opencode.jsonc'
-            path.write_text('{// keep\n"model":"other/test","providers":{"other":{}},}', encoding='utf8')
-            opencode_config.add_router_plans(path)
-            raw = path.read_text(encoding='utf8')
-            self.assertIn('// keep', raw)
-            config = opencode_config._parse_config_text(raw)
-            self.assertEqual(config['model'], 'other/test')
-            self.assertIn('other', config['providers'])
-            models = config['providers']['hub-9router']['models']
-            self.assertEqual(models['cx-gpt-6.3-astra-1m']['modelID'], 'cx/gpt-6.3-astra[1m]')
-            opencode_config.add_router_plans(path)
-            self.assertEqual(raw, path.read_text(encoding='utf8'))
-
     def test_failed_bootstrap_retries_after_five_minutes(self):
         source = (ROOT / 'plugin/dist/server.js').read_text(encoding='utf8')
         patched = cloudcode_route_patch._plan_project_retry(source)
